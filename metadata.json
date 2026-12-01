@@ -1,0 +1,6 @@
+{
+  "name": "TRIPLE VAULT",
+  "description": "Centralized multi-HTML encryption and timed-access management platform using AES-256-GCM, reversible emoji encoding, triple Base64 transformations, and server-verified temporary access.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

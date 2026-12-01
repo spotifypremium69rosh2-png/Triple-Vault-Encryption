@@ -1,0 +1,488 @@
+{
+  "entities": {
+    "Application": {
+      "title": "Application",
+      "description": "Metadata for an encrypted HTML or ZIP application stored in TRIPLE VAULT.",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "originalFilename": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "packageType": { "type": "string", "enum": ["html", "zip"] },
+        "packageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "packageSize": { "type": "integer" },
+        "plaintextSize": { "type": "integer" },
+        "hasMasterBackup": { "type": "boolean" },
+        "encryptionStatus": { "type": "string", "enum": ["encrypted", "verified", "tampered"] },
+        "applicationStatus": { "type": "string", "enum": ["active", "archived", "deleted"] },
+        "totalKeys": { "type": "integer" },
+        "activeKeys": { "type": "integer" },
+        "scheduledKeys": { "type": "integer" },
+        "expiredKeys": { "type": "integer" },
+        "revokedKeys": { "type": "integer" },
+        "exhaustedKeys": { "type": "integer" },
+        "uploadedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "encryptedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "lastVerifiedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "appId",
+        "ownerUid",
+        "displayName",
+        "originalFilename",
+        "packageType",
+        "packageId",
+        "packageSize",
+        "encryptionStatus",
+        "applicationStatus",
+        "totalKeys",
+        "activeKeys",
+        "expiredKeys",
+        "revokedKeys",
+        "uploadedAt",
+        "encryptedAt"
+      ]
+    },
+    "EncryptedPackage": {
+      "title": "EncryptedPackage",
+      "description": "Integrity and wrapped DEK metadata for an encrypted package stored on the vault backend.",
+      "type": "object",
+      "properties": {
+        "packageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "algorithm": { "type": "string", "maxLength": 64 },
+        "cipherSha256": { "type": "string", "maxLength": 128 },
+        "aadDigest": { "type": "string", "maxLength": 128 },
+        "plaintextBytes": { "type": "integer" },
+        "layer5Bytes": { "type": "integer" },
+        "masterKeyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "wrappedDekJson": { "type": "string", "maxLength": 1024 },
+        "aadMetaJson": { "type": "string", "maxLength": 1024 },
+        "metricsJson": { "type": "string", "maxLength": 1024 },
+        "chunkCount": { "type": "integer" },
+        "backupChunkCount": { "type": "integer" }
+      },
+      "required": [
+        "packageId",
+        "appId",
+        "ownerUid",
+        "algorithm",
+        "cipherSha256",
+        "aadDigest",
+        "plaintextBytes",
+        "layer5Bytes",
+        "masterKeyId",
+        "createdAt"
+      ]
+    },
+    "EncryptedPackageChunk": {
+      "title": "EncryptedPackageChunk",
+      "description": "Chunked Layer-5 ciphertext payload segment (<600KB) for owner-only cloud persistence and hydration.",
+      "type": "object",
+      "properties": {
+        "chunkId": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "packageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunkKind": { "type": "string", "enum": ["package", "backup"] },
+        "chunkIndex": { "type": "integer" },
+        "totalChunks": { "type": "integer" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 600000 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "chunkId",
+        "packageId",
+        "appId",
+        "ownerUid",
+        "chunkKind",
+        "chunkIndex",
+        "totalChunks",
+        "data",
+        "updatedAt"
+      ]
+    },
+    "VaultMasterWrap": {
+      "title": "VaultMasterWrap",
+      "description": "Scrypt + AES-256-GCM passcode-wrapped backup of the server Master Authority Key for cross-container recovery.",
+      "type": "object",
+      "properties": {
+        "wrapId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "masterKeyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminEmail": { "type": "string", "maxLength": 160 },
+        "fingerprint": { "type": "string", "maxLength": 128 },
+        "algorithm": { "type": "string", "maxLength": 64 },
+        "saltHex": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "ivBase64": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "authTagBase64": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "wrappedMasterBase64": { "type": "string", "minLength": 16, "maxLength": 512 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "wrapId",
+        "masterKeyId",
+        "ownerUid",
+        "fingerprint",
+        "algorithm",
+        "saltHex",
+        "ivBase64",
+        "authTagBase64",
+        "wrappedMasterBase64",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApplicationKey": {
+      "title": "ApplicationKey",
+      "description": "Metadata and scrypt verifier for an independent temporary access key bound to one encrypted application (never stores plaintext secrets).",
+      "type": "object",
+      "properties": {
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "maskedKey": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 120 },
+        "usagePolicy": { "type": "string", "enum": ["one_time", "multi_use"] },
+        "maxSessions": { "type": "integer" },
+        "maxUsers": { "type": "integer" },
+        "maxUsesPerDevice": { "type": "integer" },
+        "boundDevicesCount": { "type": "integer" },
+        "usageCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["scheduled", "active", "expired", "revoked", "exhausted"] },
+        "activatesAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "expiresAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "verifierHash": { "type": "string", "maxLength": 256 },
+        "lookupId": { "type": "string", "maxLength": 128 },
+        "deviceRestriction": { "type": "string", "maxLength": 160 },
+        "revokedAt": { "type": "string", "maxLength": 64 },
+        "cloudSynced": { "type": "boolean" },
+        "offlineEnvelopeJson": { "type": "string", "maxLength": 4096 },
+        "boundDevicesJson": { "type": "string", "maxLength": 250000 },
+        "usageHistoryJson": { "type": "string", "maxLength": 250000 }
+      },
+      "required": [
+        "keyId",
+        "appId",
+        "ownerUid",
+        "maskedKey",
+        "usagePolicy",
+        "maxSessions",
+        "usageCount",
+        "status",
+        "activatesAt",
+        "expiresAt",
+        "createdAt"
+      ]
+    },
+    "AuthorizedSession": {
+      "title": "AuthorizedSession",
+      "description": "Server-verified timed access session record.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked", "terminated"] },
+        "issuedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "expiresAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "terminatedAt": { "type": "string", "maxLength": 64 },
+        "clientFingerprint": { "type": "string", "maxLength": 160 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "deviceLabel": { "type": "string", "maxLength": 160 },
+        "sourceOrigin": { "type": "string", "maxLength": 120 }
+      },
+      "required": [
+        "sessionId",
+        "appId",
+        "keyId",
+        "ownerUid",
+        "status",
+        "issuedAt",
+        "expiresAt"
+      ]
+    },
+    "AccessGrant": {
+      "title": "AccessGrant",
+      "description": "Short-lived session-bound decryption grant record.",
+      "type": "object",
+      "properties": {
+        "grantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked"] },
+        "issuedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "expiresAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["grantId", "sessionId", "appId", "ownerUid", "status", "issuedAt", "expiresAt"]
+    },
+    "MasterKeyMetadata": {
+      "title": "MasterKeyMetadata",
+      "description": "Non-secret fingerprint and rotation metadata for the server-isolated Master Authority Key.",
+      "type": "object",
+      "properties": {
+        "masterKeyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fingerprint": { "type": "string", "maxLength": 128 },
+        "algorithm": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "retired"] },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["masterKeyId", "ownerUid", "fingerprint", "algorithm", "status", "createdAt"]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Immutable administrative and access security audit event.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 80 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "message": { "type": "string", "maxLength": 500 },
+        "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["logId", "ownerUid", "eventType", "severity", "message", "timestamp"]
+    },
+    "EncryptionOperation": {
+      "title": "EncryptionOperation",
+      "description": "Telemetry record for an encryption, verification, or master decryption operation.",
+      "type": "object",
+      "properties": {
+        "opId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "maxLength": 128 },
+        "operationType": { "type": "string", "enum": ["encrypt", "verify", "master_decrypt", "tamper_check", "delete"] },
+        "status": { "type": "string", "enum": ["success", "failed"] },
+        "durationMs": { "type": "integer" },
+        "detail": { "type": "string", "maxLength": 500 },
+        "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["opId", "ownerUid", "operationType", "status", "durationMs", "timestamp"]
+    },
+    "KeyStatus": {
+      "title": "KeyStatus",
+      "description": "Non-secret real-time access key status, max bound users/devices, per-device limit, and monotonic usage counter.",
+      "type": "object",
+      "properties": {
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "usagePolicy": { "type": "string", "enum": ["one_time", "multi_use"] },
+        "maxSessions": { "type": "integer" },
+        "maxUsers": { "type": "integer" },
+        "maxUsesPerDevice": { "type": "integer" },
+        "boundDevicesCount": { "type": "integer" },
+        "lastDeviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "usageCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["scheduled", "active", "expired", "revoked", "exhausted"] },
+        "activatesAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "keyId",
+        "appId",
+        "ownerUid",
+        "usagePolicy",
+        "maxSessions",
+        "maxUsers",
+        "maxUsesPerDevice",
+        "boundDevicesCount",
+        "usageCount",
+        "status",
+        "activatesAtMs",
+        "expiresAtMs",
+        "updatedAt"
+      ]
+    },
+    "KeyDeviceBinding": {
+      "title": "KeyDeviceBinding",
+      "description": "Device binding record scoped to keyId__deviceId tracking repeat logins and per-device limit.",
+      "type": "object",
+      "properties": {
+        "bindingId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sourceOrigin": { "type": "string", "maxLength": 120 },
+        "usageCount": { "type": "integer" },
+        "maxUsesPerDevice": { "type": "integer" },
+        "firstUnlockedAtMs": { "type": "integer" },
+        "lastUnlockedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "bindingId",
+        "keyId",
+        "appId",
+        "ownerUid",
+        "deviceId",
+        "deviceLabel",
+        "usageCount",
+        "maxUsesPerDevice",
+        "firstUnlockedAtMs",
+        "lastUnlockedAtMs",
+        "updatedAt"
+      ]
+    },
+    "KeyUnlock": {
+      "title": "KeyUnlock",
+      "description": "Real-time unlock session and device metadata emitted whenever a protected HTML launcher or portal unlocks.",
+      "type": "object",
+      "properties": {
+        "unlockId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "userAgent": { "type": "string", "maxLength": 220 },
+        "sourceOrigin": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked"] },
+        "unlockedAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "usageNumber": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "unlockId",
+        "keyId",
+        "appId",
+        "ownerUid",
+        "deviceId",
+        "deviceLabel",
+        "status",
+        "unlockedAtMs",
+        "expiresAtMs",
+        "usageNumber",
+        "updatedAt"
+      ]
+    },
+    "RevokedDevice": {
+      "title": "RevokedDevice",
+      "description": "Device-level revocation ban scoped to an encrypted application.",
+      "type": "object",
+      "properties": {
+        "banId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "revokedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "banId",
+        "appId",
+        "deviceId",
+        "ownerUid",
+        "revokedAtMs",
+        "updatedAt"
+      ]
+    },
+    "KeyEnvelope": {
+      "title": "KeyEnvelope",
+      "description": "PBKDF2+AES-256-GCM encrypted key envelope indexed by one-way SHA-256 lookupId (zero plaintext secrets) so existing downloaded HTML files can unlock newly generated keys.",
+      "type": "object",
+      "properties": {
+        "lookupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "saltHex": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "iterations": { "type": "integer" },
+        "ivBase64": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "authTagBase64": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "ciphertextBase64": { "type": "string", "minLength": 16, "maxLength": 2048 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": [
+        "lookupId",
+        "keyId",
+        "appId",
+        "ownerUid",
+        "saltHex",
+        "iterations",
+        "ivBase64",
+        "authTagBase64",
+        "ciphertextBase64",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/applications/{appId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Encrypted HTML/ZIP application metadata records."
+    },
+    "/encrypted_packages/{packageId}": {
+      "schema": { "$ref": "#/entities/EncryptedPackage" },
+      "description": "Cryptographic package envelope metadata (no plaintext or private keys)."
+    },
+    "/encrypted_package_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/EncryptedPackageChunk" },
+      "description": "Owner-only chunked Layer-5 encrypted ciphertext segments for persistent vault restoration."
+    },
+    "/vault_master_wraps/{wrapId}": {
+      "schema": { "$ref": "#/entities/VaultMasterWrap" },
+      "description": "Owner-only scrypt+AES-GCM passcode-wrapped backup of the Master Authority Key."
+    },
+    "/application_keys/{keyId}": {
+      "schema": { "$ref": "#/entities/ApplicationKey" },
+      "description": "Per-application temporary access key metadata (no plaintext secrets)."
+    },
+    "/key_status/{keyId}": {
+      "schema": { "$ref": "#/entities/KeyStatus" },
+      "description": "Non-secret key revocation, expiration, and session usage status lookup by unguessable keyId."
+    },
+    "/key_envelopes/{lookupId}": {
+      "schema": { "$ref": "#/entities/KeyEnvelope" },
+      "description": "Encrypted DEK grant envelopes indexed by SHA-256(appId + plaintextKey) for dynamic multi-key unlocking in existing Protected HTML files."
+    },
+    "/key_devices/{bindingId}": {
+      "schema": { "$ref": "#/entities/KeyDeviceBinding" },
+      "description": "Device bindings keyed by keyId__deviceId enforcing maxUsers and maxUsesPerDevice."
+    },
+    "/key_unlocks/{unlockId}": {
+      "schema": { "$ref": "#/entities/KeyUnlock" },
+      "description": "Real-time unlock session and device telemetry records bound to key_status usage claims."
+    },
+    "/revoked_devices/{banId}": {
+      "schema": { "$ref": "#/entities/RevokedDevice" },
+      "description": "Device-level ban records keyed by appId__deviceId."
+    },
+    "/authorized_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AuthorizedSession" },
+      "description": "Server-verified active and historical timed access sessions."
+    },
+    "/access_grants/{grantId}": {
+      "schema": { "$ref": "#/entities/AccessGrant" },
+      "description": "Short-lived session-bound decryption grant records."
+    },
+    "/master_key_metadata/{masterKeyId}": {
+      "schema": { "$ref": "#/entities/MasterKeyMetadata" },
+      "description": "Non-secret fingerprint metadata for the Master Authority Key."
+    },
+    "/security_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditLog" },
+      "description": "Security audit trail without sensitive secrets."
+    },
+    "/encryption_operations/{opId}": {
+      "schema": { "$ref": "#/entities/EncryptionOperation" },
+      "description": "Encryption and integrity verification operation records."
+    }
+  }
+}

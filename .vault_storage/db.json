@@ -1,0 +1,280 @@
+{
+  "adminConfig": {
+    "adminEmail": null,
+    "passcodeHash": null,
+    "claimedAt": null,
+    "sessionTtlMinutes": 120,
+    "maxUploadMb": 50,
+    "defaultMasterBackup": false
+  },
+  "applications": [
+    {
+      "appId": "app_5ead8b372e2c1870",
+      "displayName": "GOKU X FREAKY",
+      "originalFilename": "GOKU_MODES_.html",
+      "packageType": "html",
+      "packageId": "pkg_1a8ce89042a8bafd",
+      "packageSize": 6822092,
+      "plaintextSize": 719485,
+      "encryptionStatus": "encrypted",
+      "applicationStatus": "active",
+      "hasMasterBackup": true,
+      "uploadedAt": "2026-11-30T14:01:03.523+05:30",
+      "encryptedAt": "2026-11-30T14:01:03.523+05:30"
+    }
+  ],
+  "encrypted_packages": [
+    {
+      "packageId": "pkg_1a8ce89042a8bafd",
+      "appId": "app_5ead8b372e2c1870",
+      "algorithm": "AES-256-GCM+EMOJI+3XB64",
+      "wrappedDek": {
+        "wrappedDekBase64": "ZQVespupO6OyzkX6cH9sBSlFWzSBlEiY6J9rc/EVHps=",
+        "wrapIvBase64": "Vlf7ETN3xxvZA6eE",
+        "wrapAuthTagBase64": "XQD0aqti0tdSrKiPUaL9MQ=="
+      },
+      "aadMeta": {
+        "appId": "app_5ead8b372e2c1870",
+        "originalFilename": "GOKU_MODES_.html",
+        "encryptionTimestamp": "2026-11-30T14:01:03.523+05:30",
+        "version": "TRIPLE-VAULT-1"
+      },
+      "aadDigest": "b62c1640592c67b465278aaac56142fac07d5ce5c4731f763e124c04fe9ab4ca",
+      "cipherSha256": "52ba5209b99712bfb5dcea599b48e8fb4f654e523b7a24b76faae0907b8fb933",
+      "metrics": {
+        "plaintextBytes": 719485,
+        "layer1Bytes": 719517,
+        "layer2Chars": 719517,
+        "layer2Utf8Bytes": 2878068,
+        "layer3Bytes": 3837424,
+        "layer4Bytes": 5116568,
+        "layer5Bytes": 6822092
+      },
+      "masterKeyId": "mk_ea6b879d1000e864",
+      "createdAt": "2026-11-30T14:01:03.523+05:30"
+    }
+  ],
+  "application_keys": [
+    {
+      "keyId": "key_437e2eaee9527dd2",
+      "appId": "app_5ead8b372e2c1870",
+      "maskedKey": "VIP-ROSH-X-10MINS-••••jK7X",
+      "verifierHash": "8b118b09197dd7465a2af72464290087:fbad9d03d1a6fcb1bbd40c5edbb8b60d5deb0dbd915be0cd7b17dd5c94c873b4",
+      "label": "10 MIN KEY",
+      "usagePolicy": "multi_use",
+      "maxSessions": 5,
+      "usageCount": 0,
+      "status": "expired",
+      "activatesAt": "2026-11-30T08:31:25.578Z",
+      "expiresAt": "2026-11-30T08:41:25.578Z",
+      "createdAt": "2026-11-30T08:31:25.578Z",
+      "offlineEnvelope": {
+        "keyId": "key_437e2eaee9527dd2",
+        "saltHex": "e2d0f857e7c1f327cff2bd91e973839d",
+        "iterations": 5000,
+        "ivBase64": "u9DiBhmJmAPFssvQ",
+        "authTagBase64": "9zTb8ZXbKNi+PjEbFbzE2A==",
+        "ciphertextBase64": "z81owrhVg2VglhywBhDyXNHUUrEi9+2q0P2ZQGblw+pZpTkEsQzLO1hgTTg+QyE54tjF5jLeWNII/dmpbZoMFRvxWl+TqS/WUNmvqGJ0qJR3epjvL2HG+zW3uTAzUu2QzUX51WTKooADf90wZWe5gZcRqKNwmL803i+N3E0E0wAzAj8/jEuUPXSino1KyelyiCAmHkrclui3Ru8G/r+xr4exHiCe1Af/GRvxDHSSPb0wXchc+xV8Pg=="
+      },
+      "usageHistory": [
+        {
+          "eventId": "kev_d47acb1434b3762d",
+          "timestamp": "2026-11-30T08:54:22.899Z",
+          "action": "expired",
+          "detail": "Server IST clock expiration boundary reached"
+        },
+        {
+          "eventId": "kev_06ffcc4796133cd0",
+          "timestamp": "2026-11-30T08:31:25.578Z",
+          "action": "issued",
+          "detail": "Issued (multi_use, max 5 sessions)"
+        }
+      ],
+      "cloudSynced": true,
+      "maxUsers": 5,
+      "maxUsesPerDevice": 0,
+      "boundDevicesCount": 0,
+      "boundDevices": []
+    }
+  ],
+  "authorized_sessions": [],
+  "access_grants": [],
+  "revoked_devices": [],
+  "master_key_metadata": [
+    {
+      "masterKeyId": "mk_cbfae3de4da69dda",
+      "fingerprint": "56A56B837D0A37899534B87B",
+      "algorithm": "AES-256-GCM-KEK",
+      "status": "active",
+      "createdAt": "2026-12-01T10:13:59.256Z"
+    },
+    {
+      "masterKeyId": "mk_9a10ba745580b799",
+      "fingerprint": "8E5E1EC86AF660CD0A1DB516",
+      "algorithm": "AES-256-GCM-KEK",
+      "status": "retired",
+      "createdAt": "2026-12-01T08:03:24.902Z"
+    },
+    {
+      "masterKeyId": "mk_ea6b879d1000e864",
+      "fingerprint": "40B3B5EE5881511D307312DF",
+      "algorithm": "AES-256-GCM-KEK",
+      "status": "retired",
+      "createdAt": "2026-11-30T07:54:57.183Z"
+    }
+  ],
+  "security_audit_logs": [
+    {
+      "logId": "log_992c30e34894694a",
+      "eventType": "MASTER_LOGIN_FAILED",
+      "severity": "warning",
+      "message": "Failed master administrator login attempt for spotifypremium69rosh2@gmail.com",
+      "timestamp": "2026-12-01T10:29:23.771Z"
+    },
+    {
+      "logId": "log_14272fa660f5d4bb",
+      "eventType": "MASTER_LOGIN_SUCCESS",
+      "severity": "info",
+      "message": "Master administrator authenticated",
+      "timestamp": "2026-12-01T08:17:51.417Z"
+    },
+    {
+      "logId": "log_971577241393aaa3",
+      "appId": "app_5ead8b372e2c1870",
+      "eventType": "INTEGRITY_TAMPER_DETECTED",
+      "severity": "critical",
+      "message": "Ciphertext/metadata tampering detected for \"GOKU X FREAKY\" (app_5ead8b372e2c1870)",
+      "timestamp": "2026-11-30T08:34:42.392Z"
+    },
+    {
+      "logId": "log_75808860d094f892",
+      "eventType": "APPLICATION_PERMANENTLY_DELETED",
+      "severity": "critical",
+      "message": "Permanently deleted application \"GOKU_MODES_\" (app_3ea8cd7c87344c85), purged 1 keys and 0 sessions",
+      "timestamp": "2026-11-30T08:33:39.539Z"
+    },
+    {
+      "logId": "log_ae712472a1ac15df",
+      "eventType": "APPLICATION_PERMANENTLY_DELETED",
+      "severity": "critical",
+      "message": "Permanently deleted application \"𝐇𝐌 𝐆𝐎𝐃 (1)\" (app_22ea269a02c85e23), purged 0 keys and 0 sessions",
+      "timestamp": "2026-11-30T08:33:34.221Z"
+    },
+    {
+      "logId": "log_a19c5995d44b534a",
+      "appId": "app_5ead8b372e2c1870",
+      "eventType": "ACCESS_KEY_GENERATED",
+      "severity": "info",
+      "message": "Generated key VIP-ROSH-X-10MINS-••••jK7X (\"10 MIN KEY\") for \"GOKU X FREAKY\"",
+      "timestamp": "2026-11-30T08:31:25.632Z"
+    },
+    {
+      "logId": "log_b4b58b89a21397c8",
+      "appId": "app_5ead8b372e2c1870",
+      "eventType": "APP_ENCRYPTED",
+      "severity": "info",
+      "message": "Application \"GOKU X FREAKY\" (app_5ead8b372e2c1870) encrypted with unique 256-bit DEK and stored persistently",
+      "timestamp": "2026-11-30T08:31:03.871Z"
+    },
+    {
+      "logId": "log_8ee50c2e3f8f1ef3",
+      "appId": "app_22ea269a02c85e23",
+      "eventType": "APP_ENCRYPTED",
+      "severity": "info",
+      "message": "Application \"𝐇𝐌 𝐆𝐎𝐃 (1)\" (app_22ea269a02c85e23) encrypted with unique 256-bit DEK and stored persistently",
+      "timestamp": "2026-11-30T08:30:30.437Z"
+    },
+    {
+      "logId": "log_5df91d47b71084d1",
+      "eventType": "MASTER_LOGIN_SUCCESS",
+      "severity": "info",
+      "message": "Master administrator authenticated",
+      "timestamp": "2026-11-30T08:30:05.813Z"
+    },
+    {
+      "logId": "log_b9742e8b7a0769d1",
+      "appId": "app_3ea8cd7c87344c85",
+      "eventType": "ACCESS_KEY_REVOKED",
+      "severity": "warning",
+      "message": "Revoked key TVK-APP3-••••-7DT2 and terminated bound sessions",
+      "timestamp": "2026-11-30T08:15:20.200Z"
+    },
+    {
+      "logId": "log_367419736d54824d",
+      "appId": "app_3ea8cd7c87344c85",
+      "eventType": "ACCESS_KEY_GENERATED",
+      "severity": "info",
+      "message": "Generated key TVK-APP3-••••-7DT2 (\"10 MIN KEY\") for \"GOKU_MODES_\"",
+      "timestamp": "2026-11-30T08:10:00.409Z"
+    },
+    {
+      "logId": "log_db835f9795a42eea",
+      "appId": "app_3ea8cd7c87344c85",
+      "eventType": "APP_ENCRYPTED",
+      "severity": "info",
+      "message": "Application \"GOKU_MODES_\" (app_3ea8cd7c87344c85) encrypted with unique 256-bit DEK and stored persistently",
+      "timestamp": "2026-11-30T08:09:26.626Z"
+    },
+    {
+      "logId": "log_02e3acccb9817403",
+      "eventType": "MASTER_LOGIN_SUCCESS",
+      "severity": "info",
+      "message": "Master administrator authenticated",
+      "timestamp": "2026-11-30T08:09:09.125Z"
+    }
+  ],
+  "encryption_operations": [
+    {
+      "opId": "op_4ddf55f940429f9c",
+      "appId": "app_5ead8b372e2c1870",
+      "operationType": "tamper_check",
+      "status": "failed",
+      "durationMs": 85,
+      "detail": "Corrupted Base64 encoding detected at Layer 4 (Base64 #2)",
+      "timestamp": "2026-11-30T08:34:42.392Z"
+    },
+    {
+      "opId": "op_fea71c1ee408cb30",
+      "operationType": "delete",
+      "status": "success",
+      "durationMs": 1,
+      "detail": "Permanently deleted \"GOKU_MODES_\" (1 keys, 0 sessions purged)",
+      "timestamp": "2026-11-30T08:33:39.539Z"
+    },
+    {
+      "opId": "op_e235b765ce4da730",
+      "operationType": "delete",
+      "status": "success",
+      "durationMs": 1,
+      "detail": "Permanently deleted \"𝐇𝐌 𝐆𝐎𝐃 (1)\" (0 keys, 0 sessions purged)",
+      "timestamp": "2026-11-30T08:33:34.221Z"
+    },
+    {
+      "opId": "op_b11b0f63f6be5a78",
+      "appId": "app_5ead8b372e2c1870",
+      "operationType": "encrypt",
+      "status": "success",
+      "durationMs": 348,
+      "detail": "Encrypted GOKU_MODES_.html (719485B -> 6822092B Layer-5)",
+      "timestamp": "2026-11-30T08:31:03.871Z"
+    },
+    {
+      "opId": "op_37bbb98641543d92",
+      "appId": "app_22ea269a02c85e23",
+      "operationType": "encrypt",
+      "status": "success",
+      "durationMs": 2702,
+      "detail": "Encrypted 𝐇𝐌 𝐆𝐎𝐃 (1).html (3447081B -> 32683744B Layer-5)",
+      "timestamp": "2026-11-30T08:30:30.436Z"
+    },
+    {
+      "opId": "op_cfe44370fcda4bf9",
+      "appId": "app_3ea8cd7c87344c85",
+      "operationType": "encrypt",
+      "status": "success",
+      "durationMs": 601,
+      "detail": "Encrypted GOKU_MODES_.html (719485B -> 6822092B Layer-5)",
+      "timestamp": "2026-11-30T08:09:26.626Z"
+    }
+  ]
+}

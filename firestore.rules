@@ -1,0 +1,815 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidChunkId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 180 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBindingId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerUid) {
+      return isSignedIn() && request.auth.uid == ownerUid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'spotifypremium69rosh2@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'appId', 'ownerUid', 'displayName', 'originalFilename',
+          'packageType', 'packageId', 'packageSize', 'encryptionStatus',
+          'applicationStatus', 'totalKeys', 'activeKeys', 'expiredKeys',
+          'revokedKeys', 'uploadedAt', 'encryptedAt'
+        ])
+        && data.keys().hasOnly([
+          'appId', 'ownerUid', 'displayName', 'originalFilename',
+          'packageType', 'packageId', 'packageSize', 'plaintextSize',
+          'hasMasterBackup', 'encryptionStatus', 'applicationStatus',
+          'totalKeys', 'activeKeys', 'scheduledKeys', 'expiredKeys',
+          'revokedKeys', 'exhaustedKeys', 'uploadedAt', 'encryptedAt', 'lastVerifiedAt'
+        ])
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidString(data.displayName, 1, 160)
+        && isValidString(data.originalFilename, 1, 255)
+        && data.packageType in ['html', 'zip']
+        && isValidId(data.packageId)
+        && data.packageSize is int && data.packageSize >= 0
+        && (!('plaintextSize' in data) || (data.plaintextSize is int && data.plaintextSize >= 0))
+        && (!('hasMasterBackup' in data) || data.hasMasterBackup is bool)
+        && data.encryptionStatus in ['encrypted', 'verified', 'tampered']
+        && data.applicationStatus in ['active', 'archived', 'deleted']
+        && data.totalKeys is int && data.totalKeys >= 0
+        && data.activeKeys is int && data.activeKeys >= 0
+        && (!('scheduledKeys' in data) || (data.scheduledKeys is int && data.scheduledKeys >= 0))
+        && data.expiredKeys is int && data.expiredKeys >= 0
+        && data.revokedKeys is int && data.revokedKeys >= 0
+        && (!('exhaustedKeys' in data) || (data.exhaustedKeys is int && data.exhaustedKeys >= 0))
+        && isValidString(data.uploadedAt, 1, 64)
+        && isValidString(data.encryptedAt, 1, 64)
+        && (!('lastVerifiedAt' in data) || isValidString(data.lastVerifiedAt, 1, 64));
+    }
+
+    function isValidEncryptedPackage(data) {
+      return data.keys().hasAll([
+          'packageId', 'appId', 'ownerUid', 'algorithm',
+          'cipherSha256', 'aadDigest', 'plaintextBytes',
+          'layer5Bytes', 'masterKeyId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'packageId', 'appId', 'ownerUid', 'algorithm',
+          'cipherSha256', 'aadDigest', 'plaintextBytes',
+          'layer5Bytes', 'masterKeyId', 'createdAt',
+          'wrappedDekJson', 'aadMetaJson', 'metricsJson',
+          'chunkCount', 'backupChunkCount'
+        ])
+        && isValidId(data.packageId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidString(data.algorithm, 1, 64)
+        && isValidString(data.cipherSha256, 1, 128)
+        && isValidString(data.aadDigest, 1, 128)
+        && data.plaintextBytes is int && data.plaintextBytes >= 0
+        && data.layer5Bytes is int && data.layer5Bytes >= 0
+        && isValidString(data.masterKeyId, 1, 128)
+        && isValidString(data.createdAt, 1, 64)
+        && (!('wrappedDekJson' in data) || isValidString(data.wrappedDekJson, 2, 1024))
+        && (!('aadMetaJson' in data) || isValidString(data.aadMetaJson, 2, 1024))
+        && (!('metricsJson' in data) || isValidString(data.metricsJson, 2, 1024))
+        && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 500))
+        && (!('backupChunkCount' in data) || (data.backupChunkCount is int && data.backupChunkCount >= 0 && data.backupChunkCount <= 500));
+    }
+
+    function isValidEncryptedPackageChunk(data) {
+      return data.keys().hasAll([
+          'chunkId', 'packageId', 'appId', 'ownerUid',
+          'chunkKind', 'chunkIndex', 'totalChunks', 'data', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'chunkId', 'packageId', 'appId', 'ownerUid',
+          'chunkKind', 'chunkIndex', 'totalChunks', 'data', 'updatedAt'
+        ])
+        && isValidChunkId(data.chunkId)
+        && isValidId(data.packageId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.chunkKind in ['package', 'backup']
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 500
+        && data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 500
+        && data.chunkIndex < data.totalChunks
+        && isValidString(data.data, 1, 600000)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidVaultMasterWrap(data) {
+      return data.keys().hasAll([
+          'wrapId', 'masterKeyId', 'ownerUid', 'fingerprint', 'algorithm',
+          'saltHex', 'ivBase64', 'authTagBase64', 'wrappedMasterBase64',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'wrapId', 'masterKeyId', 'ownerUid', 'adminEmail', 'fingerprint', 'algorithm',
+          'saltHex', 'ivBase64', 'authTagBase64', 'wrappedMasterBase64',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.wrapId)
+        && isValidId(data.masterKeyId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && (!('adminEmail' in data) || isValidString(data.adminEmail, 3, 160))
+        && isValidString(data.fingerprint, 1, 128)
+        && isValidString(data.algorithm, 1, 64)
+        && isValidString(data.saltHex, 16, 128)
+        && isValidString(data.ivBase64, 8, 64)
+        && isValidString(data.authTagBase64, 16, 64)
+        && isValidString(data.wrappedMasterBase64, 16, 512)
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidApplicationKey(data) {
+      return data.keys().hasAll([
+          'keyId', 'appId', 'ownerUid', 'maskedKey',
+          'usagePolicy', 'maxSessions', 'usageCount', 'status',
+          'activatesAt', 'expiresAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'keyId', 'appId', 'ownerUid', 'maskedKey', 'label',
+          'usagePolicy', 'maxSessions', 'maxUsers', 'maxUsesPerDevice',
+          'boundDevicesCount', 'usageCount', 'status',
+          'activatesAt', 'expiresAt', 'createdAt',
+          'verifierHash', 'lookupId', 'deviceRestriction', 'revokedAt',
+          'cloudSynced', 'offlineEnvelopeJson', 'boundDevicesJson', 'usageHistoryJson'
+        ])
+        && isValidId(data.keyId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidString(data.maskedKey, 1, 64)
+        && (!('label' in data) || isValidString(data.label, 0, 120))
+        && data.usagePolicy in ['one_time', 'multi_use']
+        && data.maxSessions is int && data.maxSessions >= 1
+        && (!('maxUsers' in data) || (data.maxUsers is int && data.maxUsers >= 1 && data.maxUsers <= 1000))
+        && (!('maxUsesPerDevice' in data) || (data.maxUsesPerDevice is int && data.maxUsesPerDevice >= 0 && data.maxUsesPerDevice <= 1000))
+        && (!('boundDevicesCount' in data) || (data.boundDevicesCount is int && data.boundDevicesCount >= 0))
+        && data.usageCount is int && data.usageCount >= 0
+        && data.status in ['scheduled', 'active', 'expired', 'revoked', 'exhausted']
+        && isValidString(data.activatesAt, 1, 64)
+        && isValidString(data.expiresAt, 1, 64)
+        && isValidString(data.createdAt, 1, 64)
+        && (!('verifierHash' in data) || isValidString(data.verifierHash, 16, 256))
+        && (!('lookupId' in data) || isValidId(data.lookupId))
+        && (!('deviceRestriction' in data) || isValidString(data.deviceRestriction, 0, 160))
+        && (!('revokedAt' in data) || isValidString(data.revokedAt, 1, 64))
+        && (!('cloudSynced' in data) || data.cloudSynced is bool)
+        && (!('offlineEnvelopeJson' in data) || isValidString(data.offlineEnvelopeJson, 2, 4096))
+        && (!('boundDevicesJson' in data) || isValidString(data.boundDevicesJson, 2, 250000))
+        && (!('usageHistoryJson' in data) || isValidString(data.usageHistoryJson, 2, 250000));
+    }
+
+    function isValidKeyStatus(data) {
+      return data.keys().hasAll([
+          'keyId', 'appId', 'ownerUid', 'usagePolicy',
+          'maxSessions', 'maxUsers', 'maxUsesPerDevice',
+          'boundDevicesCount', 'usageCount', 'status',
+          'activatesAtMs', 'expiresAtMs', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'keyId', 'appId', 'ownerUid', 'usagePolicy',
+          'maxSessions', 'maxUsers', 'maxUsesPerDevice',
+          'boundDevicesCount', 'lastDeviceId', 'usageCount', 'status',
+          'activatesAtMs', 'expiresAtMs', 'updatedAt'
+        ])
+        && isValidId(data.keyId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && data.usagePolicy in ['one_time', 'multi_use']
+        && data.maxUsers is int && data.maxUsers >= 1 && data.maxUsers <= 1000
+        && data.maxUsesPerDevice is int && data.maxUsesPerDevice >= 0 && data.maxUsesPerDevice <= 1000
+        && data.boundDevicesCount is int && data.boundDevicesCount >= 0 && data.boundDevicesCount <= data.maxUsers
+        && data.maxSessions is int && data.maxSessions >= 1 && data.maxSessions <= 1000000
+        && data.usageCount is int && data.usageCount >= 0 && data.usageCount <= data.maxSessions
+        && (!('lastDeviceId' in data) || isValidId(data.lastDeviceId))
+        && data.status in ['scheduled', 'active', 'expired', 'revoked', 'exhausted']
+        && data.activatesAtMs is int && data.activatesAtMs > 0
+        && data.expiresAtMs is int && data.expiresAtMs > data.activatesAtMs
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKeyDeviceBinding(data) {
+      return data.keys().hasAll([
+          'bindingId', 'keyId', 'appId', 'ownerUid',
+          'deviceId', 'deviceLabel', 'usageCount', 'maxUsesPerDevice',
+          'firstUnlockedAtMs', 'lastUnlockedAtMs', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bindingId', 'keyId', 'appId', 'ownerUid',
+          'deviceId', 'deviceLabel', 'sourceOrigin', 'usageCount',
+          'maxUsesPerDevice', 'firstUnlockedAtMs', 'lastUnlockedAtMs', 'updatedAt'
+        ])
+        && isValidBindingId(data.bindingId)
+        && isValidId(data.keyId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && isValidId(data.deviceId)
+        && data.bindingId == (data.keyId + '__' + data.deviceId)
+        && isValidString(data.deviceLabel, 1, 160)
+        && (!('sourceOrigin' in data) || isValidString(data.sourceOrigin, 0, 120))
+        && data.maxUsesPerDevice is int && data.maxUsesPerDevice >= 0 && data.maxUsesPerDevice <= 1000
+        && data.usageCount is int && data.usageCount >= 1
+        && (data.maxUsesPerDevice == 0 ? data.usageCount <= 1000000 : data.usageCount <= data.maxUsesPerDevice)
+        && data.firstUnlockedAtMs is int && data.firstUnlockedAtMs > 0
+        && data.lastUnlockedAtMs is int && data.lastUnlockedAtMs >= data.firstUnlockedAtMs
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKeyEnvelope(data) {
+      return data.keys().hasAll([
+          'lookupId', 'keyId', 'appId', 'ownerUid',
+          'saltHex', 'iterations', 'ivBase64',
+          'authTagBase64', 'ciphertextBase64', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'lookupId', 'keyId', 'appId', 'ownerUid',
+          'saltHex', 'iterations', 'ivBase64',
+          'authTagBase64', 'ciphertextBase64', 'updatedAt'
+        ])
+        && isValidId(data.lookupId)
+        && isValidId(data.keyId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && isValidString(data.saltHex, 16, 128)
+        && data.iterations is int && data.iterations >= 1000 && data.iterations <= 100000
+        && isValidString(data.ivBase64, 8, 64)
+        && isValidString(data.authTagBase64, 16, 64)
+        && isValidString(data.ciphertextBase64, 16, 2048)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKeyUnlock(data) {
+      return data.keys().hasAll([
+          'unlockId', 'keyId', 'appId', 'ownerUid',
+          'deviceId', 'deviceLabel', 'status',
+          'unlockedAtMs', 'expiresAtMs', 'usageNumber', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unlockId', 'keyId', 'appId', 'ownerUid',
+          'deviceId', 'deviceLabel', 'userAgent', 'sourceOrigin',
+          'status', 'unlockedAtMs', 'expiresAtMs', 'usageNumber', 'updatedAt'
+        ])
+        && isValidId(data.unlockId)
+        && isValidId(data.keyId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && isValidId(data.deviceId)
+        && isValidString(data.deviceLabel, 1, 160)
+        && (!('userAgent' in data) || isValidString(data.userAgent, 0, 220))
+        && (!('sourceOrigin' in data) || isValidString(data.sourceOrigin, 0, 120))
+        && data.status in ['active', 'expired', 'revoked']
+        && data.unlockedAtMs is int && data.unlockedAtMs > 0
+        && data.expiresAtMs is int && data.expiresAtMs > 0
+        && data.usageNumber is int && data.usageNumber >= 1 && data.usageNumber <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRevokedDevice(data) {
+      return data.keys().hasAll([
+          'banId', 'appId', 'deviceId', 'ownerUid', 'revokedAtMs', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'banId', 'appId', 'deviceId', 'ownerUid',
+          'deviceLabel', 'reason', 'revokedAtMs', 'updatedAt'
+        ])
+        && isValidId(data.banId)
+        && isValidId(data.appId)
+        && isValidId(data.deviceId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.banId == (data.appId + '__' + data.deviceId)
+        && (!('deviceLabel' in data) || isValidString(data.deviceLabel, 0, 160))
+        && (!('reason' in data) || isValidString(data.reason, 0, 240))
+        && data.revokedAtMs is int && data.revokedAtMs > 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuthorizedSession(data) {
+      return data.keys().hasAll([
+          'sessionId', 'appId', 'keyId', 'ownerUid',
+          'status', 'issuedAt', 'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'appId', 'keyId', 'grantId', 'ownerUid',
+          'status', 'issuedAt', 'expiresAt', 'terminatedAt',
+          'clientFingerprint', 'deviceId', 'deviceLabel', 'sourceOrigin'
+        ])
+        && isValidId(data.sessionId)
+        && isValidId(data.appId)
+        && isValidId(data.keyId)
+        && (!('grantId' in data) || isValidId(data.grantId))
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.status in ['active', 'expired', 'revoked', 'terminated']
+        && isValidString(data.issuedAt, 1, 64)
+        && isValidString(data.expiresAt, 1, 64)
+        && (!('terminatedAt' in data) || isValidString(data.terminatedAt, 1, 64))
+        && (!('clientFingerprint' in data) || isValidString(data.clientFingerprint, 0, 160))
+        && (!('deviceId' in data) || isValidId(data.deviceId))
+        && (!('deviceLabel' in data) || isValidString(data.deviceLabel, 0, 160))
+        && (!('sourceOrigin' in data) || isValidString(data.sourceOrigin, 0, 120));
+    }
+
+    function isValidAccessGrant(data) {
+      return data.keys().hasAll([
+          'grantId', 'sessionId', 'appId', 'ownerUid',
+          'status', 'issuedAt', 'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'grantId', 'sessionId', 'appId', 'ownerUid',
+          'status', 'issuedAt', 'expiresAt'
+        ])
+        && isValidId(data.grantId)
+        && isValidId(data.sessionId)
+        && isValidId(data.appId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.status in ['active', 'expired', 'revoked']
+        && isValidString(data.issuedAt, 1, 64)
+        && isValidString(data.expiresAt, 1, 64);
+    }
+
+    function isValidMasterKeyMetadata(data) {
+      return data.keys().hasAll([
+          'masterKeyId', 'ownerUid', 'fingerprint', 'algorithm', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'masterKeyId', 'ownerUid', 'fingerprint', 'algorithm', 'status', 'createdAt'
+        ])
+        && isValidId(data.masterKeyId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidString(data.fingerprint, 1, 128)
+        && isValidString(data.algorithm, 1, 64)
+        && data.status in ['active', 'retired']
+        && isValidString(data.createdAt, 1, 64);
+    }
+
+    function isValidSecurityAuditLog(data) {
+      return data.keys().hasAll([
+          'logId', 'ownerUid', 'eventType', 'severity', 'message', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'logId', 'ownerUid', 'appId', 'eventType', 'severity', 'message', 'timestamp'
+        ])
+        && isValidId(data.logId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && (!('appId' in data) || isValidString(data.appId, 0, 128))
+        && isValidString(data.eventType, 1, 80)
+        && data.severity in ['info', 'warning', 'critical']
+        && isValidString(data.message, 1, 500)
+        && isValidString(data.timestamp, 1, 64);
+    }
+
+    function isValidEncryptionOperation(data) {
+      return data.keys().hasAll([
+          'opId', 'ownerUid', 'operationType', 'status', 'durationMs', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'opId', 'ownerUid', 'appId', 'operationType', 'status', 'durationMs', 'detail', 'timestamp'
+        ])
+        && isValidId(data.opId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && (!('appId' in data) || isValidString(data.appId, 0, 128))
+        && data.operationType in ['encrypt', 'verify', 'master_decrypt', 'tamper_check', 'delete']
+        && data.status in ['success', 'failed']
+        && data.durationMs is int && data.durationMs >= 0
+        && (!('detail' in data) || isValidString(data.detail, 0, 500))
+        && isValidString(data.timestamp, 1, 64);
+    }
+
+    function isValidDeviceBindingTransition(keyId) {
+      let bindPath = /databases/$(database)/documents/key_devices/$(keyId + '__' + incoming().lastDeviceId);
+      let isNewBind = !exists(bindPath)
+        && existsAfter(bindPath)
+        && existing().boundDevicesCount < existing().maxUsers
+        && incoming().boundDevicesCount == existing().boundDevicesCount + 1
+        && getAfter(bindPath).data.usageCount == 1;
+      let isRepeatBind = exists(bindPath)
+        && incoming().boundDevicesCount == existing().boundDevicesCount
+        && (existing().maxUsesPerDevice == 0 || get(bindPath).data.usageCount < existing().maxUsesPerDevice)
+        && getAfter(bindPath).data.usageCount == get(bindPath).data.usageCount + 1;
+      return (isNewBind || isRepeatBind)
+        && ((existing().maxUsers == 1
+             && existing().maxUsesPerDevice > 0
+             && getAfter(bindPath).data.usageCount >= existing().maxUsesPerDevice)
+          ? incoming().status == 'exhausted'
+          : incoming().status == 'active');
+    }
+
+    // Connection check document (read-only ping)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Admin registry (read-only for owner)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list, write: if false;
+    }
+
+    match /applications/{appId} {
+      allow get: if isValidId(appId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(appId) && isSignedIn() && isValidApplication(incoming()) && incoming().appId == appId;
+      allow update: if isValidId(appId)
+        && isSignedIn()
+        && isValidApplication(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().uploadedAt == existing().uploadedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'encryptionStatus', 'applicationStatus', 'lastVerifiedAt',
+          'hasMasterBackup', 'plaintextSize', 'totalKeys', 'activeKeys',
+          'scheduledKeys', 'expiredKeys', 'revokedKeys', 'exhaustedKeys'
+        ]);
+      allow delete: if isValidId(appId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /encrypted_packages/{packageId} {
+      allow get: if isValidId(packageId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(packageId)
+        && isSignedIn()
+        && isValidEncryptedPackage(incoming())
+        && incoming().packageId == packageId
+        && exists(/databases/$(database)/documents/applications/$(incoming().appId));
+      allow update: if isValidId(packageId)
+        && isSignedIn()
+        && isValidEncryptedPackage(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().packageId == existing().packageId
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'wrappedDekJson', 'aadMetaJson', 'metricsJson', 'chunkCount', 'backupChunkCount'
+        ]);
+      allow delete: if isValidId(packageId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // Owner-only chunked encrypted Layer-5 payload storage
+    match /encrypted_package_chunks/{chunkId} {
+      allow get: if isValidChunkId(chunkId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidChunkId(chunkId)
+        && isSignedIn()
+        && isValidEncryptedPackageChunk(incoming())
+        && incoming().chunkId == chunkId;
+      allow update: if isValidChunkId(chunkId)
+        && isSignedIn()
+        && isValidEncryptedPackageChunk(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().chunkId == existing().chunkId
+        && incoming().packageId == existing().packageId
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid;
+      allow delete: if isValidChunkId(chunkId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // Owner-only scrypt+AES-256-GCM passcode-wrapped Master Authority Key backup
+    match /vault_master_wraps/{wrapId} {
+      allow get: if isValidId(wrapId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(wrapId)
+        && isSignedIn()
+        && isValidVaultMasterWrap(incoming())
+        && incoming().wrapId == wrapId;
+      allow update: if isValidId(wrapId)
+        && isSignedIn()
+        && isValidVaultMasterWrap(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().wrapId == existing().wrapId
+        && incoming().masterKeyId == existing().masterKeyId
+        && incoming().ownerUid == existing().ownerUid;
+      allow delete: if isValidId(wrapId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /application_keys/{keyId} {
+      allow get: if isValidId(keyId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(keyId)
+        && isSignedIn()
+        && isValidApplicationKey(incoming())
+        && incoming().keyId == keyId
+        && exists(/databases/$(database)/documents/applications/$(incoming().appId));
+      allow update: if isValidId(keyId)
+        && isSignedIn()
+        && isValidApplicationKey(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().keyId == existing().keyId
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'usageCount', 'boundDevicesCount', 'label',
+          'verifierHash', 'lookupId', 'deviceRestriction', 'revokedAt',
+          'cloudSynced', 'offlineEnvelopeJson', 'boundDevicesJson', 'usageHistoryJson'
+        ]);
+      allow delete: if isValidId(keyId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // Real-time key status & device-bound user slot/repeat enforcement for standalone HTML launchers
+    match /key_status/{keyId} {
+      allow get: if isValidId(keyId);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(keyId)
+        && isSignedIn()
+        && isValidKeyStatus(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().keyId == keyId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(keyId)
+        && isValidKeyStatus(incoming())
+        && incoming().keyId == existing().keyId
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().activatesAtMs == existing().activatesAtMs
+        && incoming().expiresAtMs == existing().expiresAtMs
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Verified Admin/Owner can revoke, adjust status/usage, or backfill device-binding fields
+          ((isOwner(existing().ownerUid) || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'usageCount', 'maxSessions', 'maxUsers', 'maxUsesPerDevice',
+              'boundDevicesCount', 'lastDeviceId', 'updatedAt'
+            ]))
+          ||
+          // Tier 2: Standalone launcher atomic device-binding / repeat-login usage claim within valid IST window
+          (incoming().usagePolicy == existing().usagePolicy
+            && incoming().maxSessions == existing().maxSessions
+            && incoming().maxUsers == existing().maxUsers
+            && incoming().maxUsesPerDevice == existing().maxUsesPerDevice
+            && (existing().status == 'active'
+                || (existing().status == 'scheduled' && request.time.toMillis() >= existing().activatesAtMs))
+            && request.time.toMillis() < existing().expiresAtMs
+            && 'lastDeviceId' in incoming()
+            && !exists(/databases/$(database)/documents/revoked_devices/$(existing().appId + '__' + incoming().lastDeviceId))
+            && existing().usageCount < existing().maxSessions
+            && incoming().usageCount == existing().usageCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'usageCount', 'boundDevicesCount', 'lastDeviceId', 'status', 'updatedAt'
+            ])
+            && isValidDeviceBindingTransition(keyId))
+        );
+      allow delete: if isValidId(keyId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // Per-device binding registry keyed by keyId__deviceId
+    match /key_devices/{bindingId} {
+      allow get: if isValidBindingId(bindingId);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidBindingId(bindingId)
+        && isValidKeyDeviceBinding(incoming())
+        && incoming().bindingId == bindingId
+        && incoming().updatedAt == request.time
+        && (
+          (isSignedIn() && incoming().ownerUid == request.auth.uid)
+          ||
+          (incoming().usageCount == 1
+            && exists(/databases/$(database)/documents/key_status/$(incoming().keyId))
+            && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.appId == incoming().appId
+            && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.ownerUid == incoming().ownerUid
+            && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.maxUsesPerDevice == incoming().maxUsesPerDevice
+            && !exists(/databases/$(database)/documents/revoked_devices/$(incoming().appId + '__' + incoming().deviceId))
+            && getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.boundDevicesCount
+               == get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.boundDevicesCount + 1
+            && getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount
+               == get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount + 1
+            && getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.lastDeviceId
+               == incoming().deviceId)
+        );
+      allow update: if isValidBindingId(bindingId)
+        && isValidKeyDeviceBinding(incoming())
+        && incoming().bindingId == existing().bindingId
+        && incoming().keyId == existing().keyId
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().deviceId == existing().deviceId
+        && incoming().maxUsesPerDevice == existing().maxUsesPerDevice
+        && incoming().firstUnlockedAtMs == existing().firstUnlockedAtMs
+        && incoming().updatedAt == request.time
+        && (
+          ((isOwner(existing().ownerUid) || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'usageCount', 'deviceLabel', 'sourceOrigin', 'lastUnlockedAtMs', 'updatedAt'
+            ]))
+          ||
+          (incoming().usageCount == existing().usageCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'usageCount', 'deviceLabel', 'sourceOrigin', 'lastUnlockedAtMs', 'updatedAt'
+            ])
+            && !exists(/databases/$(database)/documents/revoked_devices/$(existing().appId + '__' + existing().deviceId))
+            && (existing().maxUsesPerDevice == 0 || existing().usageCount < existing().maxUsesPerDevice)
+            && getAfter(/databases/$(database)/documents/key_status/$(existing().keyId)).data.usageCount
+               == get(/databases/$(database)/documents/key_status/$(existing().keyId)).data.usageCount + 1
+            && getAfter(/databases/$(database)/documents/key_status/$(existing().keyId)).data.boundDevicesCount
+               == get(/databases/$(database)/documents/key_status/$(existing().keyId)).data.boundDevicesCount
+            && getAfter(/databases/$(database)/documents/key_status/$(existing().keyId)).data.lastDeviceId
+               == existing().deviceId)
+        );
+      allow delete: if isValidBindingId(bindingId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // Encrypted grant envelopes indexed by one-way SHA-256(appId + key) for dynamic multi-key lookup
+    match /key_envelopes/{lookupId} {
+      allow get: if isValidId(lookupId);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(lookupId)
+        && isSignedIn()
+        && isValidKeyEnvelope(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().lookupId == lookupId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(lookupId)
+        && isSignedIn()
+        && isValidKeyEnvelope(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().lookupId == existing().lookupId
+        && incoming().keyId == existing().keyId
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'saltHex', 'iterations', 'ivBase64', 'authTagBase64', 'ciphertextBase64', 'updatedAt'
+        ]);
+      allow delete: if isValidId(lookupId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // Real-time unlock events & device sessions (written atomically alongside key_status claim or by Admin)
+    match /key_unlocks/{unlockId} {
+      allow get: if isValidId(unlockId);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(unlockId)
+        && isValidKeyUnlock(incoming())
+        && incoming().unlockId == unlockId
+        && incoming().updatedAt == request.time
+        && (
+          (isSignedIn() && incoming().ownerUid == request.auth.uid)
+          ||
+          (incoming().status == 'active'
+            && exists(/databases/$(database)/documents/key_status/$(incoming().keyId))
+            && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.appId == incoming().appId
+            && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.ownerUid == incoming().ownerUid
+            && !exists(/databases/$(database)/documents/revoked_devices/$(incoming().appId + '__' + incoming().deviceId))
+            && getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount
+               == get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount + 1
+            && incoming().usageNumber
+               == getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount)
+        );
+      allow update: if isValidId(unlockId)
+        && isSignedIn()
+        && isValidKeyUnlock(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().unlockId == existing().unlockId
+        && incoming().keyId == existing().keyId
+        && incoming().appId == existing().appId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().deviceId == existing().deviceId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(unlockId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // Device-level revocation registry keyed by appId__deviceId
+    match /revoked_devices/{banId} {
+      allow get: if isValidId(banId);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(banId)
+        && isSignedIn()
+        && isValidRevokedDevice(incoming())
+        && incoming().banId == banId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(banId)
+        && isSignedIn()
+        && isValidRevokedDevice(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().banId == existing().banId
+        && incoming().appId == existing().appId
+        && incoming().deviceId == existing().deviceId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'deviceLabel', 'revokedAtMs', 'updatedAt']);
+      allow delete: if isValidId(banId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /authorized_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(sessionId)
+        && isSignedIn()
+        && isValidAuthorizedSession(incoming())
+        && incoming().sessionId == sessionId;
+      allow update: if isValidId(sessionId)
+        && isSignedIn()
+        && isValidAuthorizedSession(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().sessionId == existing().sessionId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'terminatedAt']);
+      allow delete: if isValidId(sessionId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /access_grants/{grantId} {
+      allow get: if isValidId(grantId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(grantId)
+        && isSignedIn()
+        && isValidAccessGrant(incoming())
+        && incoming().grantId == grantId;
+      allow update: if isValidId(grantId)
+        && isSignedIn()
+        && isValidAccessGrant(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().grantId == existing().grantId
+        && incoming().ownerUid == existing().ownerUid
+        && existing().status == 'active'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(grantId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /master_key_metadata/{masterKeyId} {
+      allow get: if isValidId(masterKeyId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(masterKeyId)
+        && isSignedIn()
+        && isValidMasterKeyMetadata(incoming())
+        && incoming().masterKeyId == masterKeyId;
+      allow update: if isValidId(masterKeyId)
+        && isSignedIn()
+        && isValidMasterKeyMetadata(incoming())
+        && (isOwner(existing().ownerUid) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    match /security_audit_logs/{logId} {
+      allow get: if isValidId(logId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidSecurityAuditLog(incoming())
+        && incoming().logId == logId;
+      allow update, delete: if false;
+    }
+
+    match /encryption_operations/{opId} {
+      allow get: if isValidId(opId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(opId)
+        && isSignedIn()
+        && isValidEncryptionOperation(incoming())
+        && incoming().opId == opId;
+      allow update, delete: if false;
+    }
+  }
+}
