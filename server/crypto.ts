@@ -251,6 +251,8 @@ export function createOfflineKeyEnvelope(params: {
   dek: Buffer;
   activatesAtMs: number;
   expiresAtMs: number;
+  timingMode?: 'on_first_use' | 'fixed_window';
+  durationMs?: number;
   usagePolicy: 'one_time' | 'multi_use';
   maxSessions: number;
   maxUsers?: number;
@@ -260,6 +262,11 @@ export function createOfflineKeyEnvelope(params: {
   if (params.dek.length !== 32) {
     throw new Error('DEK must be 256 bits (32 bytes)');
   }
+  const resolvedDurationMs =
+    typeof params.durationMs === 'number' && params.durationMs >= 60_000
+      ? Math.round(params.durationMs)
+      : Math.max(60_000, params.expiresAtMs - params.activatesAtMs);
+  const resolvedTimingMode = params.timingMode === 'fixed_window' ? 'fixed_window' : 'on_first_use';
   const iterations = 5000;
   const salt = crypto.randomBytes(16);
   const wrappingKey = crypto.pbkdf2Sync(
@@ -279,6 +286,8 @@ export function createOfflineKeyEnvelope(params: {
       app: params.appId,
       act: params.activatesAtMs,
       exp: params.expiresAtMs,
+      mod: resolvedTimingMode,
+      dur: resolvedDurationMs,
       pol: params.usagePolicy,
       max: params.maxSessions,
       usr: params.maxUsers ?? (params.usagePolicy === 'one_time' ? 1 : 10),

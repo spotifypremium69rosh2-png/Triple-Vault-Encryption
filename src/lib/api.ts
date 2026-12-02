@@ -1,5 +1,6 @@
 export type KeyStatus = 'scheduled' | 'active' | 'expired' | 'revoked' | 'exhausted';
 export type KeyUsagePolicy = 'one_time' | 'multi_use';
+export type KeyTimingMode = 'on_first_use' | 'fixed_window';
 export type SessionStatus = 'active' | 'expired' | 'revoked' | 'terminated';
 
 export interface PackageMetrics {
@@ -75,6 +76,8 @@ export interface BoundDeviceRecord {
   usageCount: number;
   firstUnlockedAt: string;
   lastUnlockedAt: string;
+  expiresAt?: string;
+  remainingSeconds?: number;
 }
 
 export interface KeySummary {
@@ -84,6 +87,9 @@ export interface KeySummary {
   maskedKey: string;
   label: string;
   usagePolicy: KeyUsagePolicy;
+  timingMode?: KeyTimingMode;
+  durationMs?: number;
+  durationMinutes?: number;
   maxSessions: number;
   maxUsers: number;
   maxUsesPerDevice: number;
@@ -265,6 +271,8 @@ export interface CloudVaultSnapshot {
     verifierHash: string;
     label: string;
     usagePolicy: KeyUsagePolicy;
+    timingMode?: KeyTimingMode;
+    durationMs?: number;
     maxSessions: number;
     maxUsers: number;
     maxUsesPerDevice: number;
@@ -275,6 +283,7 @@ export interface CloudVaultSnapshot {
       usageCount: number;
       firstBoundAt: string;
       lastUsedAt: string;
+      expiresAt?: string;
       sourceOrigin?: string;
     }>;
     usageCount: number;
@@ -533,6 +542,7 @@ export const vaultApi = {
       usageCount: number;
       firstUnlockedAtMs: number;
       lastUnlockedAtMs: number;
+      expiresAtMs?: number;
     }>;
     unlocks?: Array<{
       unlockId: string;

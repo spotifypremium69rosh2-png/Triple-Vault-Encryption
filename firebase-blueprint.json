@@ -148,6 +148,8 @@
         "maskedKey": { "type": "string", "maxLength": 64 },
         "label": { "type": "string", "maxLength": 120 },
         "usagePolicy": { "type": "string", "enum": ["one_time", "multi_use"] },
+        "timingMode": { "type": "string", "enum": ["on_first_use", "fixed_window"] },
+        "durationMs": { "type": "integer" },
         "maxSessions": { "type": "integer" },
         "maxUsers": { "type": "integer" },
         "maxUsesPerDevice": { "type": "integer" },
@@ -278,6 +280,8 @@
         "appId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "usagePolicy": { "type": "string", "enum": ["one_time", "multi_use"] },
+        "timingMode": { "type": "string", "enum": ["on_first_use", "fixed_window"] },
+        "durationMs": { "type": "integer" },
         "maxSessions": { "type": "integer" },
         "maxUsers": { "type": "integer" },
         "maxUsesPerDevice": { "type": "integer" },
@@ -321,6 +325,7 @@
         "maxUsesPerDevice": { "type": "integer" },
         "firstUnlockedAtMs": { "type": "integer" },
         "lastUnlockedAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": [

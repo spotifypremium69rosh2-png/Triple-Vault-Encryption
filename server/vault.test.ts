@@ -213,18 +213,18 @@ test('End-to-end multi-app VaultStore lifecycle: HTML & ZIP, persistence, multi-
     assert.equal(tamperUnlock.authorized, false);
     assert.equal(tamperUnlock.tampered, true);
 
-    // 9. Server-side UTC/IST expiration for Key A1 (5 min = 300s)
+    // 9. Per-device first-use countdown for Key A1 (5 min = 300s starting at unlock t0 + 10_000 => expires t0 + 310_000)
     const statusActive = reloadedStore.checkSessionStatus(
       unlockA1.sessionId!,
       unlockA1.grantToken!,
-      t0 + 299_000
+      t0 + 309_000
     );
     assert.equal(statusActive.active, true);
 
     const statusExpired = reloadedStore.checkSessionStatus(
       unlockA1.sessionId!,
       unlockA1.grantToken!,
-      t0 + 301_000
+      t0 + 311_000
     );
     assert.equal(statusExpired.active, false);
     assert.equal(statusExpired.status, 'expired');
@@ -237,7 +237,7 @@ test('End-to-end multi-app VaultStore lifecycle: HTML & ZIP, persistence, multi-
       accessKey: k1.plaintextKey,
       payloadSha256: pkgA.packageMeta.cipherSha256,
       clientFingerprint: 'TestBrowser/1.0',
-      nowMs: t0 + 305_000,
+      nowMs: t0 + 315_000,
     });
     assert.equal(expiredUnlockAttempt.authorized, false);
     assert.equal(expiredUnlockAttempt.errorType, 'expired');
@@ -975,7 +975,19 @@ test('Device-bound 10-user key allows unlimited repeat logins for bound devices,
       assert.equal(repeat.keyStatus, 'active');
     }
 
-    // After 12 hours expire, even bound device #1 receives expired screen
+    // Just before Device #1's own 12-hour mark (first unlocked at baseNow + 1000 -> expires baseNow + 1000 + 720m), it is still active
+    const justBeforeExpiry = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: k10.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'UserBrowser-1',
+      deviceId: 'dev_user_01',
+      deviceLabel: 'Android · Member 1',
+      nowMs: baseNow + 720 * 60_000 + 500,
+    });
+    assert.equal(justBeforeExpiry.authorized, true);
+
+    // After Device #1's 12 hours expire, even bound device #1 receives expired screen
     const afterExpiry = store.authorizeLauncherUnlock({
       appId,
       accessKey: k10.plaintextKey,
@@ -983,7 +995,7 @@ test('Device-bound 10-user key allows unlimited repeat logins for bound devices,
       clientFingerprint: 'UserBrowser-1',
       deviceId: 'dev_user_01',
       deviceLabel: 'Android · Member 1',
-      nowMs: baseNow + 720 * 60_000 + 1000,
+      nowMs: baseNow + 720 * 60_000 + 2000,
     });
     assert.equal(afterExpiry.authorized, false);
     assert.equal(afterExpiry.errorType, 'expired');
@@ -1268,6 +1280,223 @@ test('Full Cloud Vault export and fresh-container hydration restores Master Key,
     fs.rmSync(targetDir, { recursive: true, force: true });
   }
 });
+
+test('Per-device first-use countdown timer: delayed first open gets full duration, devices have independent clocks, fixed_window still supported', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'triple-vault-first-use-'));
+  try {
+    const store = new VaultStore(tmpDir);
+    const appRes = await store.uploadAndEncryptApplication({
+      filename: 'timer.html',
+      displayName: 'Timer Test App',
+      rawBuffer: Buffer.from('<!doctype html><html><body><h1>Timer OK</h1></body></html>', 'utf8'),
+    });
+    const appId = appRes.application.appId;
+    const pkg = store.getApplicationPackagePayload(appId);
+
+    const T0 = Date.UTC(2026, 11, 2, 10, 0, 0);
+    const TEN_MIN = 10 * 60_000;
+
+    // Generate 10-minute key at T0 (timingMode defaults to on_first_use)
+    const keyRes = store.generateKeyForApplication(
+      {
+        appId,
+        label: '10m On-First-Use Key',
+        durationMinutes: 10,
+        usagePolicy: 'multi_use',
+        maxUsers: 5,
+        maxUsesPerDevice: 0,
+      },
+      T0
+    );
+    assert.equal(keyRes.keyRecord.timingMode, 'on_first_use');
+    assert.equal(keyRes.keyRecord.durationMs, TEN_MIN);
+
+    // Key has NOT been used at T0 + 5m: its public metadata remains active (not expired)
+    const beforeUse = store.getKeysPublic(appId).find((k) => k.keyId === keyRes.keyRecord.keyId);
+    assert.equal(beforeUse?.status, 'active');
+
+    // 1) Device A opens the key 5 minutes AFTER generation (T0 + 5m) -> runs full 10 minutes until T0 + 15m
+    const unlockA = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: keyRes.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'DeviceA-Browser',
+      deviceId: 'dev_timer_a',
+      deviceLabel: 'Pixel 8 · Device A',
+      nowMs: T0 + 5 * 60_000,
+    });
+    assert.equal(unlockA.authorized, true);
+    assert.equal(Date.parse(unlockA.expiresAt!), T0 + 15 * 60_000);
+
+    // At T0 + 14m59s Device A is STILL valid (would have failed under old generation-time clock at T0 + 10m!)
+    const statusAValid = store.checkSessionStatus(
+      unlockA.sessionId!,
+      unlockA.grantToken!,
+      T0 + 14 * 60_000 + 59_000
+    );
+    assert.equal(statusAValid.active, true);
+
+    const reloginAValid = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: keyRes.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'DeviceA-Browser',
+      deviceId: 'dev_timer_a',
+      deviceLabel: 'Pixel 8 · Device A',
+      nowMs: T0 + 14 * 60_000 + 59_000,
+    });
+    assert.equal(reloginAValid.authorized, true);
+    assert.equal(Date.parse(reloginAValid.expiresAt!), T0 + 15 * 60_000);
+
+    // 2) Device B opens the key at T0 + 8m -> gets its OWN independent 10m timer until T0 + 18m
+    const unlockB = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: keyRes.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'DeviceB-Browser',
+      deviceId: 'dev_timer_b',
+      deviceLabel: 'iPhone 15 · Device B',
+      nowMs: T0 + 8 * 60_000,
+    });
+    assert.equal(unlockB.authorized, true);
+    assert.equal(Date.parse(unlockB.expiresAt!), T0 + 18 * 60_000);
+
+    // At T0 + 15m, Device A expires cleanly...
+    const statusAExpired = store.checkSessionStatus(
+      unlockA.sessionId!,
+      unlockA.grantToken!,
+      T0 + 15 * 60_000
+    );
+    assert.equal(statusAExpired.active, false);
+    assert.equal(statusAExpired.errorType, 'expired');
+
+    const unlockAAfterExp = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: keyRes.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'DeviceA-Browser',
+      deviceId: 'dev_timer_a',
+      deviceLabel: 'Pixel 8 · Device A',
+      nowMs: T0 + 15 * 60_000 + 1_000,
+    });
+    assert.equal(unlockAAfterExp.authorized, false);
+    assert.equal(unlockAAfterExp.errorType, 'expired');
+
+    // ...while at T0 + 16m Device B is STILL allowed and active!
+    const statusBActive = store.checkSessionStatus(
+      unlockB.sessionId!,
+      unlockB.grantToken!,
+      T0 + 16 * 60_000
+    );
+    assert.equal(statusBActive.active, true);
+
+    const reloginBActive = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: keyRes.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'DeviceB-Browser',
+      deviceId: 'dev_timer_b',
+      deviceLabel: 'iPhone 15 · Device B',
+      nowMs: T0 + 16 * 60_000,
+    });
+    assert.equal(reloginBActive.authorized, true);
+    assert.equal(Date.parse(reloginBActive.expiresAt!), T0 + 18 * 60_000);
+
+    // And at T0 + 18m Device B expires
+    const unlockBAfterExp = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: keyRes.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'DeviceB-Browser',
+      deviceId: 'dev_timer_b',
+      deviceLabel: 'iPhone 15 · Device B',
+      nowMs: T0 + 18 * 60_000,
+    });
+    assert.equal(unlockBAfterExp.authorized, false);
+    assert.equal(unlockBAfterExp.errorType, 'expired');
+
+    // 3) Explicit fixed window preserves timingMode: 'fixed_window'
+    const fixedKey = store.generateKeyForApplication(
+      {
+        appId,
+        label: 'Fixed Window Key',
+        activatesAt: formatIstIso(T0 + 1_000),
+        expiresAt: formatIstIso(T0 + 300_000),
+        usagePolicy: 'multi_use',
+        maxUsers: 5,
+      },
+      T0
+    );
+    assert.equal(fixedKey.keyRecord.timingMode, 'fixed_window');
+    const fixedDeviceUnlock = store.authorizeLauncherUnlock({
+      appId,
+      accessKey: fixedKey.plaintextKey,
+      payloadSha256: pkg.packageMeta.cipherSha256,
+      clientFingerprint: 'FixedDev',
+      deviceId: 'dev_fixed_1',
+      nowMs: T0 + 120_000,
+    });
+    assert.equal(fixedDeviceUnlock.authorized, true);
+    assert.equal(Date.parse(fixedDeviceUnlock.expiresAt!), T0 + 300_000);
+
+    // 4) OfflineKeyEnvelope carries mod: 'on_first_use' and dur: 600_000, and launcher HTML script parses cleanly
+    const webCtx: Record<string, unknown> = {
+      atob: (s: string) => Buffer.from(s, 'base64').toString('binary'),
+      TextEncoder,
+      TextDecoder,
+      Uint8Array,
+      Uint32Array,
+      Array,
+      Map,
+      JSON,
+      Math,
+      String,
+      Error,
+      parseInt,
+      crypto: crypto.webcrypto,
+    };
+    vm.runInNewContext(BROWSER_CRYPTO_RUNTIME_JS, webCtx);
+    const tvCrypto = webCtx.__TVCrypto as {
+      unlockOfflineEnvelopes: (
+        accessKey: string,
+        envelopes: unknown[],
+        appId: string,
+        payload: string,
+        aadMeta: unknown
+      ) => Promise<{
+        matched: boolean;
+        grant?: { id: string; mod?: string; dur?: number; exp: number };
+      }>;
+    };
+    const envHit = await tvCrypto.unlockOfflineEnvelopes(
+      keyRes.plaintextKey,
+      [keyRes.keyRecord.offlineEnvelope],
+      appId,
+      pkg.layer5Payload,
+      pkg.packageMeta.aadMeta
+    );
+    assert.equal(envHit.matched, true);
+    assert.equal(envHit.grant?.mod, 'on_first_use');
+    assert.equal(envHit.grant?.dur, TEN_MIN);
+
+    const launcherHtml = generateProtectedLauncherHtml({
+      application: pkg.application,
+      packageMeta: pkg.packageMeta,
+      layer5Payload: pkg.layer5Payload,
+      keyEnvelopes: store.getLauncherKeyEnvelopes(appId),
+      serverBaseUrl: 'http://localhost:3000',
+      firebaseConfig: { projectId: 'demo-proj', apiKey: 'demo-key', databaseId: 'demo-db' },
+    });
+    assert.ok(launcherHtml.includes('firstUnlockedAtMs'));
+    assert.ok(launcherHtml.includes('deviceExpiresAtMs'));
+    const launcherScriptMatch = launcherHtml.match(/<script>\s*([\s\S]*?)\s*<\/script>/);
+    assert.ok(launcherScriptMatch?.[1]);
+    new vm.Script(launcherScriptMatch[1]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

@@ -125,7 +125,8 @@ export function KeyManagementPage({ initialAppFilter, onNavigate }: KeyManagemen
     setError(null);
     try {
       const durationMs = Math.max(60_000, Date.parse(key.expiresAt) - Date.parse(key.activatesAt));
-      const durationMinutes = Math.max(1, Math.round(durationMs / 60_000));
+      const durationMinutes =
+        key.durationMinutes ?? Math.max(1, Math.round((key.durationMs || durationMs) / 60_000));
       const res = await vaultApi.generateKey(key.appId, {
         label: `${key.label} (Replacement)`,
         durationMinutes,
@@ -336,7 +337,11 @@ export function KeyManagementPage({ initialAppFilter, onNavigate }: KeyManagemen
                       <div className={`font-medium ${statusTextColor(k.status)}`}>
                         {statusLabelText(k.status)}
                       </div>
-                      <div className="text-[11px] text-slate-400">{formatRemaining(k.remainingSeconds)}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {k.timingMode !== 'fixed_window' && (k.boundDevicesCount ?? 0) === 0 && k.status === 'active'
+                          ? `${k.durationMinutes ?? Math.max(1, Math.round((k.durationMs || 60_000) / 60_000))}m ready`
+                          : formatRemaining(k.remainingSeconds)}
+                      </div>
                     </td>
                     <td className="py-3 pr-2.5 text-emerald-300 whitespace-nowrap">
                       {k.boundDevicesCount ?? 0}/{k.maxUsers ?? 1}
@@ -345,8 +350,19 @@ export function KeyManagementPage({ initialAppFilter, onNavigate }: KeyManagemen
                       {k.usageCount} · {k.maxUsesPerDevice === 0 ? '∞/dev' : `${k.maxUsesPerDevice}/dev`}
                     </td>
                     <td className="py-3 pr-2.5 text-[11px] leading-tight text-slate-400 whitespace-nowrap">
-                      <div>{formatIstShort(k.activatesAt)}</div>
-                      <div className="text-slate-500">→ {formatIstShort(k.expiresAt)}</div>
+                      {k.timingMode === 'fixed_window' ? (
+                        <>
+                          <div>{formatIstShort(k.activatesAt)}</div>
+                          <div className="text-slate-500">→ {formatIstShort(k.expiresAt)}</div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-slate-300">
+                            {k.durationMinutes ?? Math.max(1, Math.round((k.durationMs || 60_000) / 60_000))}m / device
+                          </div>
+                          <div className="text-slate-500">Starts on 1st unlock</div>
+                        </>
+                      )}
                     </td>
                     <td className="py-3 text-right whitespace-nowrap space-x-1">
                       <button
@@ -440,6 +456,16 @@ export function KeyManagementPage({ initialAppFilter, onNavigate }: KeyManagemen
                               {dev.usageCount}/{activeHistoryKey.maxUsesPerDevice === 0 ? '∞' : activeHistoryKey.maxUsesPerDevice}
                             </span>{' '}
                             · Last: {formatIstShort(dev.lastUnlockedAt)}
+                            {dev.expiresAt && (
+                              <>
+                                {' '}
+                                · Exp: {formatIstShort(dev.expiresAt)} (
+                                {typeof dev.remainingSeconds === 'number'
+                                  ? formatRemaining(dev.remainingSeconds)
+                                  : '—'}
+                                )
+                              </>
+                            )}
                           </div>
                         </div>
                         <button

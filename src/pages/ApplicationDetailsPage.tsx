@@ -654,7 +654,11 @@ export function ApplicationDetailsPage({ appId, onNavigate }: ApplicationDetails
                     <td className={`py-3 pr-4 font-medium ${statusTextColor(k.status)}`}>
                       {statusLabelText(k.status)}
                     </td>
-                    <td className="py-3 pr-4 text-slate-300">{formatRemaining(k.remainingSeconds)}</td>
+                    <td className="py-3 pr-4 text-slate-300">
+                      {k.timingMode !== 'fixed_window' && (k.boundDevicesCount ?? 0) === 0 && k.status === 'active'
+                        ? `${k.durationMinutes ?? Math.max(1, Math.round((k.durationMs || 60_000) / 60_000))}m (idle)`
+                        : formatRemaining(k.remainingSeconds)}
+                    </td>
                     <td className="py-3 pr-4 text-emerald-300 whitespace-nowrap">
                       {k.boundDevicesCount ?? 0}/{k.maxUsers ?? 1}
                     </td>
@@ -662,7 +666,9 @@ export function ApplicationDetailsPage({ appId, onNavigate }: ApplicationDetails
                       {k.usageCount} · {k.maxUsesPerDevice === 0 ? '∞/dev' : `${k.maxUsesPerDevice}/dev`}
                     </td>
                     <td className="py-3 pr-4 text-slate-400 whitespace-nowrap">
-                      {formatIstTimestamp(k.expiresAt)}
+                      {k.timingMode === 'fixed_window'
+                        ? formatIstTimestamp(k.expiresAt)
+                        : `${k.durationMinutes ?? Math.max(1, Math.round((k.durationMs || 60_000) / 60_000))}m / device · On 1st unlock`}
                     </td>
                     <td className="py-3 text-right whitespace-nowrap space-x-2">
                       <button
@@ -845,6 +851,16 @@ export function ApplicationDetailsPage({ appId, onNavigate }: ApplicationDetails
                                 {dev.usageCount}/{activeHistoryKey.maxUsesPerDevice === 0 ? '∞' : activeHistoryKey.maxUsesPerDevice}
                               </span>{' '}
                               · Last: {formatIstTimestamp(dev.lastUnlockedAt)}
+                              {dev.expiresAt && (
+                                <>
+                                  {' '}
+                                  · Expires: {formatIstTimestamp(dev.expiresAt)} (
+                                  {typeof dev.remainingSeconds === 'number'
+                                    ? formatRemaining(dev.remainingSeconds)
+                                    : '—'}
+                                  )
+                                </>
+                              )}
                             </div>
                           </div>
                           {!isRevoked ? (

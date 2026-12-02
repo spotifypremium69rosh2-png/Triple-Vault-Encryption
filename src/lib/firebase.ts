@@ -167,6 +167,8 @@ export interface CloudSyncKeyInput {
   keyId: string;
   appId: string;
   usagePolicy: 'one_time' | 'multi_use';
+  timingMode?: 'on_first_use' | 'fixed_window';
+  durationMs?: number;
   maxSessions: number;
   maxUsers?: number;
   maxUsesPerDevice?: number;
@@ -192,12 +194,19 @@ function buildKeyStatusDoc(key: CloudSyncKeyInput, ownerUid: string) {
     Number.isFinite(parsedExp) && parsedExp > activatesAtMs
       ? Math.round(parsedExp)
       : activatesAtMs + 60_000;
+  const timingMode = key.timingMode === 'fixed_window' ? 'fixed_window' : 'on_first_use';
+  const durationMs =
+    typeof key.durationMs === 'number' && Number.isFinite(key.durationMs) && key.durationMs >= 60_000
+      ? Math.min(315_360_000_000, Math.round(key.durationMs))
+      : Math.min(315_360_000_000, Math.max(60_000, expiresAtMs - activatesAtMs));
 
   return {
     keyId: key.keyId,
     appId: key.appId,
     ownerUid,
     usagePolicy: key.usagePolicy === 'one_time' ? 'one_time' : 'multi_use',
+    timingMode,
+    durationMs,
     maxSessions,
     maxUsers,
     maxUsesPerDevice,
@@ -279,6 +288,7 @@ export async function syncKeyStatusToFirestore(key: CloudSyncKeyInput): Promise<
           : maxUsesPerDevice > 0 && mergedUsage >= maxSessions
             ? 'exhausted'
             : key.status;
+      const built = buildKeyStatusDoc(key, user.uid);
       await updateDoc(docRef, {
         status: mergedStatus,
         usageCount: mergedUsage,
@@ -286,6 +296,8 @@ export async function syncKeyStatusToFirestore(key: CloudSyncKeyInput): Promise<
         maxUsers,
         maxUsesPerDevice,
         boundDevicesCount: mergedBoundCount,
+        timingMode: existingData?.timingMode || built.timingMode,
+        durationMs: typeof existingData?.durationMs === 'number' ? existingData.durationMs : built.durationMs,
         updatedAt: serverTimestamp(),
       });
     }
@@ -415,6 +427,7 @@ export interface CloudTelemetrySnapshot {
     usageCount: number;
     firstUnlockedAtMs: number;
     lastUnlockedAtMs: number;
+    expiresAtMs?: number;
   }>;
   unlocks?: Array<{
     unlockId: string;
@@ -486,6 +499,7 @@ export function subscribeCloudTelemetry(
           usageCount: typeof data.usageCount === 'number' ? data.usageCount : 1,
           firstUnlockedAtMs: typeof data.firstUnlockedAtMs === 'number' ? data.firstUnlockedAtMs : Date.now(),
           lastUnlockedAtMs: typeof data.lastUnlockedAtMs === 'number' ? data.lastUnlockedAtMs : Date.now(),
+          ...(typeof data.expiresAtMs === 'number' ? { expiresAtMs: data.expiresAtMs } : {}),
         };
       });
       if (keyDevices.length > 0) {
@@ -644,6 +658,7 @@ export async function recordServerUnlockInFirestore(params: {
         maxUsesPerDevice: resolvedMaxUsesPerDevice,
         firstUnlockedAtMs: nowMs,
         lastUnlockedAtMs: nowMs,
+        expiresAtMs: params.expiresAtMs,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -972,6 +987,12 @@ export async function fetchCloudVaultFromFirestore(): Promise<Partial<CloudVault
       verifierHash: String(d.verifierHash),
       label: String(d.label || 'Access Key'),
       usagePolicy: d.usagePolicy === 'one_time' ? 'one_time' : 'multi_use',
+      ...(d.timingMode === 'on_first_use' || d.timingMode === 'fixed_window'
+        ? { timingMode: d.timingMode as 'on_first_use' | 'fixed_window' }
+        : {}),
+      ...(typeof d.durationMs === 'number' && d.durationMs >= 60_000
+        ? { durationMs: d.durationMs }
+        : {}),
       maxSessions: Number(d.maxSessions || 1),
       maxUsers: Number(d.maxUsers ?? (d.usagePolicy === 'one_time' ? 1 : 10)),
       maxUsesPerDevice: Number(d.maxUsesPerDevice ?? (d.usagePolicy === 'one_time' ? 1 : 0)),
@@ -1234,6 +1255,11 @@ export async function pushCloudVaultToFirestore(snapshot: CloudVaultSnapshot): P
       const snap = await getDoc(ref);
       const maxUsers = Math.min(1000, Math.max(1, Math.round(k.maxUsers || 1)));
       const maxUsesPerDevice = Math.min(1000, Math.max(0, Math.round(k.maxUsesPerDevice ?? 0)));
+      const maxSessions = Math.max(1, Math.round(k.maxSessions || 1));
+      const safeDurationMs =
+        typeof k.durationMs === 'number' && Number.isFinite(k.durationMs)
+          ? Math.min(315_360_000_000, Math.max(60_000, Math.round(k.durationMs)))
+          : undefined;
       const boundDevicesJson = boundedJsonArray(k.boundDevices || [], 240_000);
       const usageHistoryJson = boundedJsonArray(k.usageHistory || [], 240_000);
       const offlineEnvelopeJson = k.offlineEnvelope ? JSON.stringify(k.offlineEnvelope) : undefined;
@@ -1245,7 +1271,9 @@ export async function pushCloudVaultToFirestore(snapshot: CloudVaultSnapshot): P
           maskedKey: k.maskedKey.slice(0, 64),
           label: (k.label || 'Access Key').slice(0, 120),
           usagePolicy: k.usagePolicy,
-          maxSessions: Math.max(1, Math.round(k.maxSessions || 1)),
+          ...(k.timingMode ? { timingMode: k.timingMode } : {}),
+          ...(typeof safeDurationMs === 'number' ? { durationMs: safeDurationMs } : {}),
+          maxSessions,
           maxUsers,
           maxUsesPerDevice,
           boundDevicesCount: Math.max(0, Math.round(k.boundDevicesCount || 0)),
@@ -1268,6 +1296,11 @@ export async function pushCloudVaultToFirestore(snapshot: CloudVaultSnapshot): P
           status: k.status,
           usageCount: Math.max(0, Math.round(k.usageCount || 0)),
           boundDevicesCount: Math.max(0, Math.round(k.boundDevicesCount || 0)),
+          maxSessions,
+          maxUsers,
+          maxUsesPerDevice,
+          ...(k.timingMode ? { timingMode: k.timingMode } : {}),
+          ...(typeof safeDurationMs === 'number' ? { durationMs: safeDurationMs } : {}),
           label: (k.label || 'Access Key').slice(0, 120),
           verifierHash: k.verifierHash,
           ...(k.lookupId ? { lookupId: k.lookupId } : {}),
@@ -1286,6 +1319,8 @@ export async function pushCloudVaultToFirestore(snapshot: CloudVaultSnapshot): P
       keyId: k.keyId,
       appId: k.appId,
       usagePolicy: k.usagePolicy,
+      timingMode: k.timingMode,
+      durationMs: k.durationMs,
       maxSessions: k.maxSessions,
       maxUsers: k.maxUsers,
       maxUsesPerDevice: k.maxUsesPerDevice,

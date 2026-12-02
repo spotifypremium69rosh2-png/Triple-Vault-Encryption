@@ -242,7 +242,13 @@ export function KeyGeneratorPanel({
                 : `${revealedSecret.key.maxUsesPerDevice} use${revealedSecret.key.maxUsesPerDevice === 1 ? '' : 's'}`}
             </span>
             <span aria-hidden="true">·</span>
-            <span>Expires: {formatIstTimestamp(revealedSecret.key.expiresAt)}</span>
+            {revealedSecret.key.timingMode === 'fixed_window' ? (
+              <span>Expires: {formatIstTimestamp(revealedSecret.key.expiresAt)}</span>
+            ) : (
+              <span>
+                Timer: {revealedSecret.key.durationMinutes ?? Math.max(1, Math.round((revealedSecret.key.durationMs || 60_000) / 60_000))}m / device (starts on 1st unlock)
+              </span>
+            )}
           </div>
 
           {revealedSecret.cloudSynced ? (
@@ -305,7 +311,7 @@ export function KeyGeneratorPanel({
                 Step 1 · Set Time
               </span>
               <p className="text-xs text-slate-400">
-                Choose how long this key stays valid in IST before automatically expiring.
+                Presets &amp; Custom Minutes start each bound device&apos;s countdown only when that device first unlocks. Use Schedule IST Window for a fixed clock deadline.
               </p>
             </div>
             <div className="inline-flex flex-wrap max-w-full bg-[#050608] border border-[#1E2430] rounded-lg p-1 gap-1">
@@ -556,7 +562,11 @@ export function KeyGeneratorPanel({
             className="bg-[#050608] border border-[#1E2430] rounded-lg px-3 py-2 text-xs font-mono text-emerald-300"
             data-testid="keygen-policy-summary"
           >
-            Policy: Up to {parsedMaxUsers} device{parsedMaxUsers === 1 ? '' : 's'} can bind ·{' '}
+            Policy:{' '}
+            {mode === 'explicit_window'
+              ? 'Fixed IST schedule window'
+              : `${mode === 'preset' ? `${presetMinutes}m` : `${customMinutes || 0}m`} per device starting on 1st unlock`}{' '}
+            · Up to {parsedMaxUsers} device{parsedMaxUsers === 1 ? '' : 's'} can bind ·{' '}
             {resolvedMaxUsesPerDevice === 0
               ? 'Unlimited logins per bound device until expiration'
               : `Max ${resolvedMaxUsesPerDevice} login${resolvedMaxUsesPerDevice === 1 ? '' : 's'} per bound device`}

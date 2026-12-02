@@ -12,26 +12,27 @@ import {
   hashCredential,
   KEY_EXPIRED_MESSAGE,
   KEY_NOT_FOUND_MESSAGE,
-  OfflineKeyEnvelope,
-  PackageAadMetadata,
+  type OfflineKeyEnvelope,
+  type PackageAadMetadata,
   sha256Hex,
   TamperError,
   unwrapDekWithMasterKey,
   unwrapMasterKeyWithPasscode,
   verifyCredentialHash,
-  WrappedDek,
-  WrappedMasterKey,
+  type WrappedDek,
+  type WrappedMasterKey,
   wrapMasterKeyWithPasscode,
 } from './crypto.ts';
 import {
   deserializeBundle,
   parseApplicationUpload,
   serializeBundle,
-  VaultAppBundle,
+  type VaultAppBundle,
 } from './packageHandler.ts';
 import { formatIstIso, formatIstTimestamp } from './time.ts';
 
 export type KeyUsagePolicy = 'one_time' | 'multi_use';
+export type KeyTimingMode = 'on_first_use' | 'fixed_window';
 export type KeyStatus = 'scheduled' | 'active' | 'expired' | 'revoked' | 'exhausted';
 export type SessionStatus = 'active' | 'expired' | 'revoked' | 'terminated';
 
@@ -90,6 +91,7 @@ export interface BoundDeviceRecord {
   usageCount: number;
   firstBoundAt: string;
   lastUsedAt: string;
+  expiresAt?: string;
   sourceOrigin?: string;
 }
 
@@ -100,6 +102,8 @@ export interface ApplicationKeyRecord {
   verifierHash: string;
   label: string;
   usagePolicy: KeyUsagePolicy;
+  timingMode?: KeyTimingMode;
+  durationMs?: number;
   maxSessions: number;
   maxUsers: number;
   maxUsesPerDevice: number;
@@ -348,8 +352,23 @@ export class VaultStore {
           typeof k.boundDevicesCount === 'number'
             ? Math.max(boundDevices.length, k.boundDevicesCount)
             : boundDevices.length;
+        const parsedSpan = Date.parse(k.expiresAt) - Date.parse(k.activatesAt);
+        const durationMs =
+          typeof k.durationMs === 'number' && k.durationMs >= 60_000
+            ? Math.round(k.durationMs)
+            : Number.isFinite(parsedSpan) && parsedSpan >= 60_000
+              ? Math.round(parsedSpan)
+              : 60_000;
+        const timingMode: KeyTimingMode =
+          k.timingMode === 'on_first_use'
+            ? 'on_first_use'
+            : k.timingMode === 'fixed_window'
+              ? 'fixed_window'
+              : 'fixed_window';
         return {
           ...k,
+          timingMode,
+          durationMs,
           maxUsers,
           maxUsesPerDevice,
           boundDevicesCount,
@@ -476,13 +495,43 @@ export class VaultStore {
     this.persistDb();
   }
 
+  private getKeyTimingConfig(key: ApplicationKeyRecord): {
+    timingMode: KeyTimingMode;
+    durationMs: number;
+  } {
+    const parsedSpan = Date.parse(key.expiresAt) - Date.parse(key.activatesAt);
+    const durationMs =
+      typeof key.durationMs === 'number' && key.durationMs >= 60_000
+        ? Math.round(key.durationMs)
+        : Number.isFinite(parsedSpan) && parsedSpan >= 60_000
+          ? Math.round(parsedSpan)
+          : 60_000;
+    const timingMode: KeyTimingMode =
+      key.timingMode === 'on_first_use' ? 'on_first_use' : 'fixed_window';
+    return { timingMode, durationMs };
+  }
+
   // Authoritative server UTC clock synchronization
   public syncTimeStates(nowMs: number = Date.now()): void {
     let changed = false;
     for (const key of this.db.application_keys) {
       if (key.status === 'revoked' || key.status === 'exhausted') continue;
+      const { timingMode } = this.getKeyTimingConfig(key);
       const actMs = Date.parse(key.activatesAt);
       const expMs = Date.parse(key.expiresAt);
+      if (timingMode === 'on_first_use') {
+        if (nowMs < actMs) {
+          if (key.status !== 'scheduled') {
+            key.status = 'scheduled';
+            changed = true;
+          }
+        } else if (key.status === 'scheduled') {
+          key.status = 'active';
+          changed = true;
+        }
+        continue;
+      }
+
       if (nowMs >= expMs) {
         if (key.status !== 'expired') {
           key.status = 'expired';
@@ -884,16 +933,21 @@ export class VaultStore {
     }
 
     const createdAt = nowIso(nowMs);
+    const timingMode: KeyTimingMode =
+      options.activatesAt || options.expiresAt ? 'fixed_window' : 'on_first_use';
     const activatesMs = options.activatesAt ? Date.parse(options.activatesAt) : nowMs;
     if (Number.isNaN(activatesMs)) {
       throw new Error('Invalid activation date/time');
     }
 
     let expiresMs: number;
+    let durationMs: number;
     if (options.expiresAt) {
       expiresMs = Date.parse(options.expiresAt);
+      durationMs = Math.max(60_000, expiresMs - activatesMs);
     } else if (typeof options.durationMinutes === 'number' && options.durationMinutes > 0) {
-      expiresMs = activatesMs + options.durationMinutes * 60_000;
+      durationMs = Math.max(60_000, Math.round(options.durationMinutes * 60_000));
+      expiresMs = activatesMs + durationMs;
     } else {
       throw new Error('Either validity duration or explicit expiration date/time is required');
     }
@@ -903,7 +957,7 @@ export class VaultStore {
     }
 
     const keyId = makeId('key');
-    const durationMinutes = Math.max(1, Math.round((expiresMs - activatesMs) / 60_000));
+    const durationMinutes = Math.max(1, Math.round(durationMs / 60_000));
     const { plaintextKey, maskedKey, verifierHash } = generateAccessCredential(durationMinutes);
 
     const hasExplicitDeviceConfig =
@@ -942,6 +996,8 @@ export class VaultStore {
           dek,
           activatesAtMs: activatesMs,
           expiresAtMs: expiresMs,
+          timingMode,
+          durationMs,
           usagePolicy: effectivePolicy,
           maxSessions,
           maxUsers,
@@ -956,10 +1012,14 @@ export class VaultStore {
     const lookupId = computeKeyLookupId(options.appId, plaintextKey);
 
     let initialStatus: KeyStatus = 'active';
-    if (nowMs >= expiresMs) initialStatus = 'expired';
+    if (timingMode === 'fixed_window' && nowMs >= expiresMs) initialStatus = 'expired';
     else if (nowMs < activatesMs) initialStatus = 'scheduled';
 
     const perDeviceSummary = maxUsesPerDevice > 0 ? `${maxUsesPerDevice} uses/device` : 'unlimited uses/device';
+    const timingSummary =
+      timingMode === 'on_first_use'
+        ? `${durationMinutes}m/device (starts on 1st unlock)`
+        : 'fixed IST schedule';
     const keyRecord: ApplicationKeyRecord = {
       keyId,
       appId: options.appId,
@@ -967,6 +1027,8 @@ export class VaultStore {
       verifierHash,
       label: (options.label || '').trim() || 'Access Key',
       usagePolicy: effectivePolicy,
+      timingMode,
+      durationMs,
       maxSessions,
       maxUsers,
       maxUsesPerDevice,
@@ -985,7 +1047,7 @@ export class VaultStore {
           eventId: makeId('kev'),
           timestamp: createdAt,
           action: 'issued',
-          detail: `Issued (${maxUsers} max users · ${perDeviceSummary})`,
+          detail: `Issued (${maxUsers} max users · ${perDeviceSummary} · ${timingSummary})`,
         },
       ],
     };
@@ -996,7 +1058,7 @@ export class VaultStore {
     this.addAuditLog(
       'ACCESS_KEY_GENERATED',
       'info',
-      `Generated key ${maskedKey} ("${keyRecord.label}", ${maxUsers} users, ${perDeviceSummary}) for "${application.displayName}"`,
+      `Generated key ${maskedKey} ("${keyRecord.label}", ${maxUsers} users, ${perDeviceSummary}, ${timingSummary}) for "${application.displayName}"`,
       application.appId
     );
 
@@ -1268,9 +1330,25 @@ export class VaultStore {
       };
     }
 
-    if (matchedKey.status === 'expired' || nowMs >= Date.parse(matchedKey.expiresAt)) {
-      matchedKey.status = 'expired';
-      this.persistDb();
+    const { timingMode, durationMs } = this.getKeyTimingConfig(matchedKey);
+
+    if (timingMode === 'fixed_window') {
+      if (matchedKey.status === 'expired' || nowMs >= Date.parse(matchedKey.expiresAt)) {
+        matchedKey.status = 'expired';
+        this.persistDb();
+        return {
+          authorized: false,
+          errorType: 'expired',
+          reason: KEY_EXPIRED_MESSAGE,
+          appName: application.displayName,
+          expiresAt: matchedKey.expiresAt,
+          expiresAtIst: formatIstTimestamp(matchedKey.expiresAt),
+          serverUtc: nowIso(nowMs),
+          serverIst: formatIstTimestamp(nowMs),
+          serverEpochMs: nowMs,
+        };
+      }
+    } else if (matchedKey.status === 'expired') {
       return {
         authorized: false,
         errorType: 'expired',
@@ -1307,6 +1385,45 @@ export class VaultStore {
         serverIst: formatIstTimestamp(nowMs),
         serverEpochMs: nowMs,
       };
+    }
+
+    let deviceExpiresAtMs: number;
+    if (timingMode === 'on_first_use') {
+      if (existingBinding) {
+        const storedDevExp = existingBinding.expiresAt
+          ? Date.parse(existingBinding.expiresAt)
+          : Date.parse(existingBinding.firstBoundAt) + durationMs;
+        deviceExpiresAtMs = Number.isFinite(storedDevExp) ? storedDevExp : nowMs + durationMs;
+        if (nowMs >= deviceExpiresAtMs) {
+          matchedKey.usageHistory.unshift({
+            eventId: makeId('kev'),
+            timestamp: nowIso(nowMs),
+            action: 'rejected',
+            clientFingerprint: params.clientFingerprint,
+            deviceId: resolvedDeviceId,
+            deviceLabel: resolvedDeviceLabel,
+            sourceOrigin: resolvedSourceOrigin,
+            detail: `Rejected ${resolvedDeviceLabel}: device countdown expired (${formatIstTimestamp(deviceExpiresAtMs)})`,
+          });
+          this.persistDb();
+          return {
+            authorized: false,
+            errorType: 'expired',
+            reason: KEY_EXPIRED_MESSAGE,
+            detail: `Your device time key expired at ${formatIstTimestamp(deviceExpiresAtMs)}.`,
+            appName: application.displayName,
+            expiresAt: nowIso(deviceExpiresAtMs),
+            expiresAtIst: formatIstTimestamp(deviceExpiresAtMs),
+            serverUtc: nowIso(nowMs),
+            serverIst: formatIstTimestamp(nowMs),
+            serverEpochMs: nowMs,
+          };
+        }
+      } else {
+        deviceExpiresAtMs = nowMs + durationMs;
+      }
+    } else {
+      deviceExpiresAtMs = Date.parse(matchedKey.expiresAt);
     }
 
     if (existingBinding) {
@@ -1395,18 +1512,21 @@ export class VaultStore {
       };
     }
 
-    // Issue session and short-lived session-bound grant bound to key expiration
+    // Issue session and short-lived session-bound grant bound to this device's timer
     const sessionId = makeId('sess');
     const grantId = makeId('grant');
     const grantToken = crypto.randomBytes(24).toString('base64url');
     const issuedAt = nowIso(nowMs);
-    const expiresAt = matchedKey.expiresAt;
+    const expiresAt = nowIso(deviceExpiresAtMs);
 
     let deviceUsageCount = 1;
     const isNewDevice = !existingBinding;
     if (existingBinding) {
       existingBinding.usageCount += 1;
       existingBinding.lastUsedAt = issuedAt;
+      if (!existingBinding.expiresAt) {
+        existingBinding.expiresAt = expiresAt;
+      }
       existingBinding.deviceLabel = resolvedDeviceLabel;
       existingBinding.sourceOrigin = resolvedSourceOrigin;
       deviceUsageCount = existingBinding.usageCount;
@@ -1417,6 +1537,7 @@ export class VaultStore {
         usageCount: 1,
         firstBoundAt: issuedAt,
         lastUsedAt: issuedAt,
+        expiresAt,
         sourceOrigin: resolvedSourceOrigin,
       });
     }
@@ -1725,6 +1846,7 @@ export class VaultStore {
       maxUsesPerDevice?: number;
       firstUnlockedAtMs: number;
       lastUnlockedAtMs: number;
+      expiresAtMs?: number;
     }>;
     unlocks?: Array<{
       unlockId: string;
@@ -1780,11 +1902,25 @@ export class VaultStore {
         const existingDev = localKey.boundDevices.find((d) => d.deviceId === kd.deviceId);
         const firstIso = nowIso(kd.firstUnlockedAtMs || nowMs);
         const lastIso = nowIso(kd.lastUnlockedAtMs || nowMs);
+        const { timingMode, durationMs } = this.getKeyTimingConfig(localKey);
+        const resolvedDevExpIso =
+          typeof kd.expiresAtMs === 'number' && kd.expiresAtMs > 0
+            ? nowIso(kd.expiresAtMs)
+            : timingMode === 'on_first_use'
+              ? nowIso((kd.firstUnlockedAtMs || nowMs) + durationMs)
+              : localKey.expiresAt;
         if (existingDev) {
           const nextDevUsage = Math.max(existingDev.usageCount, kd.usageCount || 1);
-          if (nextDevUsage !== existingDev.usageCount || kd.deviceLabel !== existingDev.deviceLabel) {
+          if (
+            nextDevUsage !== existingDev.usageCount ||
+            kd.deviceLabel !== existingDev.deviceLabel ||
+            (!existingDev.expiresAt && resolvedDevExpIso)
+          ) {
             existingDev.usageCount = nextDevUsage;
             existingDev.lastUsedAt = lastIso;
+            if (!existingDev.expiresAt && resolvedDevExpIso) {
+              existingDev.expiresAt = resolvedDevExpIso;
+            }
             if (kd.deviceLabel) existingDev.deviceLabel = kd.deviceLabel;
             if (kd.sourceOrigin) existingDev.sourceOrigin = kd.sourceOrigin;
             changed = true;
@@ -1796,6 +1932,7 @@ export class VaultStore {
             usageCount: Math.max(1, kd.usageCount || 1),
             firstBoundAt: firstIso,
             lastUsedAt: lastIso,
+            expiresAt: resolvedDevExpIso,
             sourceOrigin: kd.sourceOrigin,
           });
           changed = true;
@@ -1892,6 +2029,9 @@ export class VaultStore {
             const devRec = localKey.boundDevices.find((d) => d.deviceId === u.deviceId);
             if (devRec) {
               devRec.usageCount = Math.max(devRec.usageCount, 1);
+              if (!devRec.expiresAt && u.expiresAtMs > 0) {
+                devRec.expiresAt = expiresAt;
+              }
               if (Date.parse(issuedAt) > Date.parse(devRec.lastUsedAt)) {
                 devRec.lastUsedAt = issuedAt;
               }
@@ -1902,6 +2042,7 @@ export class VaultStore {
                 usageCount: 1,
                 firstBoundAt: issuedAt,
                 lastUsedAt: issuedAt,
+                expiresAt: u.expiresAtMs > 0 ? expiresAt : undefined,
                 sourceOrigin: u.sourceOrigin || 'Standalone HTML',
               });
             }
@@ -2057,9 +2198,40 @@ export class VaultStore {
 
     return list.map((k) => {
       const app = this.db.applications.find((a) => a.appId === k.appId);
-      const remainingSeconds =
-        k.status === 'active' ? Math.max(0, Math.floor((Date.parse(k.expiresAt) - nowMs) / 1000)) : 0;
+      const { timingMode, durationMs } = this.getKeyTimingConfig(k);
       const boundDevices = Array.isArray(k.boundDevices) ? k.boundDevices : [];
+      const mappedDevices = boundDevices.map((d) => {
+        const expIso =
+          d.expiresAt ||
+          (timingMode === 'on_first_use'
+            ? nowIso(Date.parse(d.firstBoundAt) + durationMs)
+            : k.expiresAt);
+        const expMs = Date.parse(expIso);
+        return {
+          deviceId: d.deviceId,
+          deviceLabel: d.deviceLabel,
+          sourceOrigin: d.sourceOrigin || 'Launcher',
+          usageCount: d.usageCount,
+          firstUnlockedAt: d.firstBoundAt,
+          lastUnlockedAt: d.lastUsedAt,
+          expiresAt: expIso,
+          remainingSeconds: Number.isFinite(expMs) ? Math.max(0, Math.floor((expMs - nowMs) / 1000)) : 0,
+        };
+      });
+      let remainingSeconds = 0;
+      if (k.status === 'active') {
+        if (timingMode === 'on_first_use') {
+          const activeDeviceRem = mappedDevices
+            .map((d) => d.remainingSeconds)
+            .filter((r) => r > 0);
+          remainingSeconds =
+            activeDeviceRem.length > 0
+              ? Math.max(...activeDeviceRem)
+              : Math.max(1, Math.floor(durationMs / 1000));
+        } else {
+          remainingSeconds = Math.max(0, Math.floor((Date.parse(k.expiresAt) - nowMs) / 1000));
+        }
+      }
       return {
         keyId: k.keyId,
         appId: k.appId,
@@ -2067,18 +2239,14 @@ export class VaultStore {
         maskedKey: k.maskedKey,
         label: k.label,
         usagePolicy: k.usagePolicy,
+        timingMode,
+        durationMs,
+        durationMinutes: Math.max(1, Math.round(durationMs / 60_000)),
         maxSessions: k.maxSessions,
         maxUsers: k.maxUsers ?? (k.usagePolicy === 'one_time' ? 1 : 10),
         maxUsesPerDevice: k.maxUsesPerDevice ?? (k.usagePolicy === 'one_time' ? 1 : 0),
         boundDevicesCount: Math.max(k.boundDevicesCount || 0, boundDevices.length),
-        boundDevices: boundDevices.map((d) => ({
-          deviceId: d.deviceId,
-          deviceLabel: d.deviceLabel,
-          sourceOrigin: d.sourceOrigin || 'Launcher',
-          usageCount: d.usageCount,
-          firstUnlockedAt: d.firstBoundAt,
-          lastUnlockedAt: d.lastUsedAt,
-        })),
+        boundDevices: mappedDevices,
         usageCount: k.usageCount,
         status: k.status,
         activatesAt: k.activatesAt,
@@ -2434,6 +2602,14 @@ export class VaultStore {
         restoredKeys += 1;
         changed = true;
       } else {
+        if (!localKey.timingMode && cloudKey.timingMode) {
+          localKey.timingMode = cloudKey.timingMode;
+          changed = true;
+        }
+        if ((!localKey.durationMs || localKey.durationMs < 60_000) && typeof cloudKey.durationMs === 'number' && cloudKey.durationMs >= 60_000) {
+          localKey.durationMs = cloudKey.durationMs;
+          changed = true;
+        }
         if (cloudKey.usageCount > localKey.usageCount) {
           localKey.usageCount = cloudKey.usageCount;
           changed = true;
@@ -2451,10 +2627,16 @@ export class VaultStore {
           if (!lDev) {
             localKey.boundDevices.push(cDev);
             changed = true;
-          } else if (cDev.usageCount > lDev.usageCount) {
-            lDev.usageCount = cDev.usageCount;
-            lDev.lastUsedAt = cDev.lastUsedAt;
-            changed = true;
+          } else {
+            if (!lDev.expiresAt && cDev.expiresAt) {
+              lDev.expiresAt = cDev.expiresAt;
+              changed = true;
+            }
+            if (cDev.usageCount > lDev.usageCount) {
+              lDev.usageCount = cDev.usageCount;
+              lDev.lastUsedAt = cDev.lastUsedAt;
+              changed = true;
+            }
           }
         }
         localKey.boundDevicesCount = Math.max(

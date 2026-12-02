@@ -2,7 +2,7 @@ import { BROWSER_CRYPTO_RUNTIME_JS } from './browserCrypto.ts';
 import {
   KEY_EXPIRED_MESSAGE,
   KEY_NOT_FOUND_MESSAGE,
-  OfflineKeyEnvelope,
+  type OfflineKeyEnvelope,
   sha256Hex,
   TAMPER_EXACT_MESSAGE,
   TELEGRAM_HANDLE,
@@ -536,7 +536,7 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
       const WINDOW_USAGE_PREFIX = '__TV_USAGE__:';
 
       let customServerUrl = '';
-      let serverOffsetMs = (typeof CONFIG.initialServerEpochMs === 'number' ? CONFIG.initialServerEpochMs : Date.now()) - Date.now();
+      let serverOffsetMs = 0;
       let activeSessionId = null;
       let activeGrantToken = null;
       let activeCloudKeyId = null;
@@ -985,35 +985,60 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
         return {};
       }
 
-      function readLocalUsageCount(keyId) {
-        let count = memoryUsageMap[keyId] || 0;
+      function readLocalDeviceState(keyId) {
+        let state = { count: 0, firstUnlockedAtMs: 0, expiresAtMs: 0 };
+        const mergeState = function (raw) {
+          if (typeof raw === 'number' && Number.isFinite(raw)) {
+            state.count = Math.max(state.count, raw);
+            return;
+          }
+          if (raw && typeof raw === 'object') {
+            if (typeof raw.count === 'number' && raw.count > state.count) state.count = raw.count;
+            if (typeof raw.firstUnlockedAtMs === 'number' && raw.firstUnlockedAtMs > 0) {
+              state.firstUnlockedAtMs = state.firstUnlockedAtMs > 0
+                ? Math.min(state.firstUnlockedAtMs, raw.firstUnlockedAtMs)
+                : raw.firstUnlockedAtMs;
+            }
+            if (typeof raw.expiresAtMs === 'number' && raw.expiresAtMs > 0) {
+              state.expiresAtMs = state.expiresAtMs > 0
+                ? Math.min(state.expiresAtMs, raw.expiresAtMs)
+                : raw.expiresAtMs;
+            }
+          }
+        };
+
+        mergeState(memoryUsageMap[keyId]);
         const winMap = readWindowNameUsageMap();
-        if (typeof winMap[keyId] === 'number' && winMap[keyId] > count) {
-          count = winMap[keyId];
-        }
-        try {
-          const rawSession = window.sessionStorage.getItem('tv_usage_' + keyId);
-          if (rawSession) count = Math.max(count, parseInt(rawSession, 10) || 0);
-        } catch {}
-        try {
-          const rawLocal = window.localStorage.getItem('tv_usage_' + keyId);
-          if (rawLocal) count = Math.max(count, parseInt(rawLocal, 10) || 0);
-        } catch {}
-        return count;
+        mergeState(winMap[keyId]);
+
+        const parseStored = function (str) {
+          if (!str) return null;
+          if (/^\d+$/.test(str.trim())) return parseInt(str.trim(), 10) || 0;
+          try { return JSON.parse(str); } catch { return null; }
+        };
+        try { mergeState(parseStored(window.sessionStorage.getItem('tv_usage_' + keyId))); } catch {}
+        try { mergeState(parseStored(window.localStorage.getItem('tv_usage_' + keyId))); } catch {}
+        return state;
       }
 
-      function writeLocalUsageCount(keyId, nextCount) {
-        memoryUsageMap[keyId] = nextCount;
+      function writeLocalDeviceState(keyId, nextState) {
+        const clean = {
+          count: Math.max(0, Number(nextState.count) || 0),
+          firstUnlockedAtMs: Number(nextState.firstUnlockedAtMs) || 0,
+          expiresAtMs: Number(nextState.expiresAtMs) || 0,
+        };
+        memoryUsageMap[keyId] = clean;
+        const serialized = JSON.stringify(clean);
         try {
           const winMap = readWindowNameUsageMap();
-          winMap[keyId] = nextCount;
+          winMap[keyId] = clean;
           window.name = WINDOW_USAGE_PREFIX + JSON.stringify(winMap);
         } catch {}
         try {
-          window.sessionStorage.setItem('tv_usage_' + keyId, String(nextCount));
+          window.sessionStorage.setItem('tv_usage_' + keyId, serialized);
         } catch {}
         try {
-          window.localStorage.setItem('tv_usage_' + keyId, String(nextCount));
+          window.localStorage.setItem('tv_usage_' + keyId, serialized);
         } catch {}
       }
 
@@ -1061,6 +1086,13 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
           const maxUsers = hasMaxUsers ? Math.max(1, parseFirestoreInt(f.maxUsers)) : (usagePolicy === 'one_time' ? 1 : maxSessions);
           const maxUsesPerDevice = hasMaxUsesPerDev ? Math.max(0, parseFirestoreInt(f.maxUsesPerDevice)) : (usagePolicy === 'one_time' ? 1 : 0);
           const boundDevicesCount = hasBoundCount ? Math.max(0, parseFirestoreInt(f.boundDevicesCount)) : 0;
+          const activatesAtMs = parseFirestoreInt(f.activatesAtMs);
+          const expiresAtMs = parseFirestoreInt(f.expiresAtMs);
+          const timingMode = f.timingMode && f.timingMode.stringValue ? f.timingMode.stringValue : 'fixed_window';
+          const rawDurationMs = parseFirestoreInt(f.durationMs);
+          const durationMs = rawDurationMs >= 60000
+            ? rawDurationMs
+            : Math.max(60000, expiresAtMs - activatesAtMs);
           return {
             available: true,
             exists: true,
@@ -1071,14 +1103,16 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
               appId: f.appId && f.appId.stringValue ? f.appId.stringValue : '',
               ownerUid: f.ownerUid && f.ownerUid.stringValue ? f.ownerUid.stringValue : '',
               usagePolicy: usagePolicy,
+              timingMode: timingMode,
+              durationMs: durationMs,
               maxSessions: maxSessions,
               maxUsers: maxUsers,
               maxUsesPerDevice: maxUsesPerDevice,
               boundDevicesCount: boundDevicesCount,
               usageCount: parseFirestoreInt(f.usageCount),
               status: f.status && f.status.stringValue ? f.status.stringValue : 'active',
-              activatesAtMs: parseFirestoreInt(f.activatesAtMs),
-              expiresAtMs: parseFirestoreInt(f.expiresAtMs),
+              activatesAtMs: activatesAtMs,
+              expiresAtMs: expiresAtMs,
               lastDeviceId: f.lastDeviceId && f.lastDeviceId.stringValue ? f.lastDeviceId.stringValue : '',
             },
           };
@@ -1126,6 +1160,7 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
               maxUsesPerDevice: parseFirestoreInt(f.maxUsesPerDevice),
               firstUnlockedAtMs: parseFirestoreInt(f.firstUnlockedAtMs),
               lastUnlockedAtMs: parseFirestoreInt(f.lastUnlockedAtMs),
+              expiresAtMs: parseFirestoreInt(f.expiresAtMs),
             },
           };
         } catch {
@@ -1254,7 +1289,7 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
         }
       }
 
-      async function claimFirestoreKeyUsage(keyId, docState, deviceProfile, unlockId, existingBinding) {
+      async function claimFirestoreKeyUsage(keyId, docState, deviceProfile, unlockId, existingBinding, effectiveMode, effectiveDurationMs) {
         const fb = CONFIG.firebase;
         const commitUrl =
           'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(fb.projectId) +
@@ -1287,6 +1322,15 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
           '/databases/' + fb.databaseId +
           '/documents/key_unlocks/' + unlockId;
         const unlockedAtMs = Math.max(1, Math.round(Date.now() + serverOffsetMs));
+        const durationToAdd = Math.max(60000, effectiveDurationMs || docState.data.durationMs || 60000);
+        const deviceExpiresAtMs = effectiveMode === 'on_first_use'
+          ? (isAlreadyBound
+              ? (existingBinding.data.expiresAtMs > 0
+                  ? existingBinding.data.expiresAtMs
+                  : (existingBinding.data.firstUnlockedAtMs + durationToAdd))
+              : (unlockedAtMs + durationToAdd))
+          : docState.data.expiresAtMs;
+        const storedFirstUnlockedAtMs = isAlreadyBound ? existingBinding.data.firstUnlockedAtMs : unlockedAtMs;
 
         const deviceWrite = isAlreadyBound
           ? {
@@ -1304,6 +1348,7 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
                   maxUsesPerDevice: { integerValue: String(existingBinding.data.maxUsesPerDevice) },
                   firstUnlockedAtMs: { integerValue: String(existingBinding.data.firstUnlockedAtMs) },
                   lastUnlockedAtMs: { integerValue: String(unlockedAtMs) },
+                  ...(existingBinding.data.expiresAtMs > 0 ? { expiresAtMs: { integerValue: String(existingBinding.data.expiresAtMs) } } : {}),
                 },
               },
               updateMask: {
@@ -1334,6 +1379,7 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
                   maxUsesPerDevice: { integerValue: String(docState.data.maxUsesPerDevice) },
                   firstUnlockedAtMs: { integerValue: String(unlockedAtMs) },
                   lastUnlockedAtMs: { integerValue: String(unlockedAtMs) },
+                  expiresAtMs: { integerValue: String(deviceExpiresAtMs) },
                 },
               },
               updateTransforms: [
@@ -1396,7 +1442,7 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
                   sourceOrigin: { stringValue: deviceProfile.sourceOrigin },
                   status: { stringValue: 'active' },
                   unlockedAtMs: { integerValue: String(unlockedAtMs) },
-                  expiresAtMs: { integerValue: String(docState.data.expiresAtMs) },
+                  expiresAtMs: { integerValue: String(deviceExpiresAtMs) },
                   usageNumber: { integerValue: String(nextUsage) },
                 },
               },
@@ -1425,6 +1471,16 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
           if (!res.ok) {
             return { claimed: false, status: res.status };
           }
+          try {
+            const commitJson = await res.json();
+            if (commitJson && commitJson.commitTime) {
+              const ct = Date.parse(commitJson.commitTime);
+              if (!Number.isNaN(ct)) {
+                serverOffsetMs = ct - Date.now();
+                updateLiveIstClocks();
+              }
+            }
+          } catch {}
           return {
             claimed: true,
             nextUsage: nextUsage,
@@ -1432,6 +1488,8 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
             nextBoundCount: nextBoundCount,
             nextStatus: nextStatus,
             unlockId: unlockId,
+            firstUnlockedAtMs: storedFirstUnlockedAtMs,
+            expiresAtMs: deviceExpiresAtMs,
           };
         } finally {
           clearTimeout(timer);
@@ -1531,8 +1589,23 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
               }
             } else {
               cloudVerified = true;
+              const resolveTimingForDoc = function (d) {
+                const effectiveMode =
+                  (d && (d.timingMode === 'on_first_use' || d.timingMode === 'fixed_window'))
+                    ? d.timingMode
+                    : (grant && (grant.mod === 'on_first_use' || grant.mod === 'fixed_window') ? grant.mod : 'fixed_window');
+                const effectiveDurationMs =
+                  d && typeof d.durationMs === 'number' && d.durationMs >= 60000
+                    ? d.durationMs
+                    : (grant && typeof grant.dur === 'number' && grant.dur >= 60000
+                        ? grant.dur
+                        : Math.max(60000, ((d && d.expiresAtMs) || 0) - ((d && d.activatesAtMs) || 0)));
+                return { effectiveMode, effectiveDurationMs };
+              };
+
               const checkConstraints = function (d, devBind) {
                 const nowCheck = Date.now() + serverOffsetMs;
+                const { effectiveMode, effectiveDurationMs } = resolveTimingForDoc(d);
                 if (d.status === 'revoked') {
                   return {
                     ok: false,
@@ -1541,13 +1614,37 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
                     detail: 'Key was revoked by administrator.'
                   };
                 }
-                if (d.status === 'expired' || nowCheck >= d.expiresAtMs) {
-                  return {
-                    ok: false,
-                    errorType: 'expired',
-                    expiresAtMs: d.expiresAtMs,
-                    reason: CONFIG.keyExpiredMessage
-                  };
+                if (effectiveMode === 'fixed_window') {
+                  if (d.status === 'expired' || nowCheck >= d.expiresAtMs) {
+                    return {
+                      ok: false,
+                      errorType: 'expired',
+                      expiresAtMs: d.expiresAtMs,
+                      reason: CONFIG.keyExpiredMessage
+                    };
+                  }
+                } else {
+                  if (d.status === 'expired') {
+                    return {
+                      ok: false,
+                      errorType: 'expired',
+                      expiresAtMs: d.expiresAtMs,
+                      reason: CONFIG.keyExpiredMessage
+                    };
+                  }
+                  if (devBind && devBind.exists) {
+                    const devExpMs = devBind.data.expiresAtMs > 0
+                      ? devBind.data.expiresAtMs
+                      : (devBind.data.firstUnlockedAtMs + effectiveDurationMs);
+                    if (nowCheck >= devExpMs) {
+                      return {
+                        ok: false,
+                        errorType: 'expired',
+                        expiresAtMs: devExpMs,
+                        reason: CONFIG.keyExpiredMessage
+                      };
+                    }
+                  }
                 }
                 if (nowCheck < d.activatesAtMs) {
                   return {
@@ -1590,8 +1687,17 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
               const initialDeny = checkConstraints(currentDoc.data, currentBinding);
               if (initialDeny) return initialDeny;
 
+              let timingInfo = resolveTimingForDoc(currentDoc.data);
               let unlockId = makeUnlockId();
-              let claimRes = await claimFirestoreKeyUsage(grant.id, currentDoc, device, unlockId, currentBinding);
+              let claimRes = await claimFirestoreKeyUsage(
+                grant.id,
+                currentDoc,
+                device,
+                unlockId,
+                currentBinding,
+                timingInfo.effectiveMode,
+                timingInfo.effectiveDurationMs
+              );
 
               // Retry briefly if another user bound or updated the key concurrently (409 / 412 contention)
               for (let attempt = 0; !claimRes.claimed && (claimRes.status === 409 || claimRes.status === 412) && attempt < 2; attempt++) {
@@ -1605,8 +1711,17 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
                   if (!currentDoc.exists) break;
                   const retryDeny = checkConstraints(currentDoc.data, currentBinding);
                   if (retryDeny) return retryDeny;
+                  timingInfo = resolveTimingForDoc(currentDoc.data);
                   unlockId = makeUnlockId();
-                  claimRes = await claimFirestoreKeyUsage(grant.id, currentDoc, device, unlockId, currentBinding);
+                  claimRes = await claimFirestoreKeyUsage(
+                    grant.id,
+                    currentDoc,
+                    device,
+                    unlockId,
+                    currentBinding,
+                    timingInfo.effectiveMode,
+                    timingInfo.effectiveDurationMs
+                  );
                 } catch {
                   break;
                 }
@@ -1648,10 +1763,15 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
                 };
               }
 
-              writeLocalUsageCount(grant.id, claimRes.nextDeviceUsage);
+              const finalExpiresAtMs = claimRes.expiresAtMs || currentDoc.data.expiresAtMs;
+              writeLocalDeviceState(grant.id, {
+                count: claimRes.nextDeviceUsage,
+                firstUnlockedAtMs: claimRes.firstUnlockedAtMs || syncedNow,
+                expiresAtMs: finalExpiresAtMs,
+              });
               return {
                 ok: true,
-                expiresAtMs: currentDoc.data.expiresAtMs,
+                expiresAtMs: finalExpiresAtMs,
                 cloudKeyId: grant.id,
                 cloudUnlockId: unlockId,
                 deviceId: device.deviceId,
@@ -1661,6 +1781,15 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
           }
         }
 
+        const grantMode =
+          grant.mod === 'on_first_use' || grant.mod === 'fixed_window'
+            ? grant.mod
+            : 'fixed_window';
+        const grantDurationMs =
+          typeof grant.dur === 'number' && grant.dur >= 60000
+            ? grant.dur
+            : Math.max(60000, (grant.exp || 0) - (grant.act || 0));
+
         if (typeof grant.act === 'number' && syncedNow < grant.act) {
           return {
             ok: false,
@@ -1668,7 +1797,7 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
             reason: 'Key is scheduled and activates at ' + formatIstTimestampFromMs(grant.act) + '.'
           };
         }
-        if (typeof grant.exp === 'number' && syncedNow >= grant.exp) {
+        if (grantMode === 'fixed_window' && typeof grant.exp === 'number' && syncedNow >= grant.exp) {
           return {
             ok: false,
             errorType: 'expired',
@@ -1684,11 +1813,34 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
           };
         }
 
+        const devState = readLocalDeviceState(grant.id);
+        let localExpiresAtMs = grant.exp;
+        let localFirstUnlockedAtMs = syncedNow;
+        if (grantMode === 'on_first_use') {
+          if (devState.firstUnlockedAtMs > 0 || devState.expiresAtMs > 0) {
+            localFirstUnlockedAtMs = devState.firstUnlockedAtMs > 0 ? devState.firstUnlockedAtMs : syncedNow;
+            localExpiresAtMs = devState.expiresAtMs > 0
+              ? devState.expiresAtMs
+              : (devState.firstUnlockedAtMs + grantDurationMs);
+            if (syncedNow >= localExpiresAtMs) {
+              return {
+                ok: false,
+                errorType: 'expired',
+                expiresAtMs: localExpiresAtMs,
+                reason: CONFIG.keyExpiredMessage
+              };
+            }
+          } else {
+            localFirstUnlockedAtMs = syncedNow;
+            localExpiresAtMs = syncedNow + grantDurationMs;
+          }
+        }
+
         const perDeviceAllowed =
           typeof grant.upd === 'number'
             ? grant.upd
             : (grant.pol === 'one_time' ? 1 : (typeof grant.max === 'number' ? grant.max : 0));
-        const usedCount = readLocalUsageCount(grant.id);
+        const usedCount = devState.count;
         if (perDeviceAllowed > 0 && usedCount >= perDeviceAllowed) {
           return {
             ok: false,
@@ -1697,11 +1849,15 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
             detail: 'This device has reached its maximum usage limit (' + usedCount + '/' + perDeviceAllowed + ' uses).'
           };
         }
-        writeLocalUsageCount(grant.id, usedCount + 1);
+        writeLocalDeviceState(grant.id, {
+          count: usedCount + 1,
+          firstUnlockedAtMs: localFirstUnlockedAtMs,
+          expiresAtMs: localExpiresAtMs,
+        });
 
         return {
           ok: true,
-          expiresAtMs: grant.exp,
+          expiresAtMs: localExpiresAtMs,
           cloudKeyId: cloudVerified ? grant.id : null,
           bundle: res.bundle
         };
@@ -1796,8 +1952,15 @@ ${BROWSER_CRYPTO_RUNTIME_JS}
               return;
             }
             const syncedNow = Date.now() + serverOffsetMs;
-            if (doc.data.status === 'expired' || syncedNow >= doc.data.expiresAtMs) {
+            if (
+              doc.data.status === 'expired' ||
+              (doc.data.timingMode !== 'on_first_use' && syncedNow >= doc.data.expiresAtMs)
+            ) {
               showExpiredScreen(doc.data.expiresAtMs, CONFIG.keyExpiredMessage);
+              return;
+            }
+            if (expiresAtMs > 0 && syncedNow >= expiresAtMs) {
+              showExpiredScreen(expiresAtMs, CONFIG.keyExpiredMessage);
               return;
             }
           } catch {}

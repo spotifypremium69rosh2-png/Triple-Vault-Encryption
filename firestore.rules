@@ -173,7 +173,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'keyId', 'appId', 'ownerUid', 'maskedKey', 'label',
-          'usagePolicy', 'maxSessions', 'maxUsers', 'maxUsesPerDevice',
+          'usagePolicy', 'timingMode', 'durationMs',
+          'maxSessions', 'maxUsers', 'maxUsesPerDevice',
           'boundDevicesCount', 'usageCount', 'status',
           'activatesAt', 'expiresAt', 'createdAt',
           'verifierHash', 'lookupId', 'deviceRestriction', 'revokedAt',
@@ -186,6 +187,8 @@ service cloud.firestore {
         && isValidString(data.maskedKey, 1, 64)
         && (!('label' in data) || isValidString(data.label, 0, 120))
         && data.usagePolicy in ['one_time', 'multi_use']
+        && (!('timingMode' in data) || data.timingMode in ['on_first_use', 'fixed_window'])
+        && (!('durationMs' in data) || (data.durationMs is int && data.durationMs >= 60000 && data.durationMs <= 315360000000))
         && data.maxSessions is int && data.maxSessions >= 1
         && (!('maxUsers' in data) || (data.maxUsers is int && data.maxUsers >= 1 && data.maxUsers <= 1000))
         && (!('maxUsesPerDevice' in data) || (data.maxUsesPerDevice is int && data.maxUsesPerDevice >= 0 && data.maxUsesPerDevice <= 1000))
@@ -214,6 +217,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'keyId', 'appId', 'ownerUid', 'usagePolicy',
+          'timingMode', 'durationMs',
           'maxSessions', 'maxUsers', 'maxUsesPerDevice',
           'boundDevicesCount', 'lastDeviceId', 'usageCount', 'status',
           'activatesAtMs', 'expiresAtMs', 'updatedAt'
@@ -222,6 +226,8 @@ service cloud.firestore {
         && isValidId(data.appId)
         && isValidId(data.ownerUid)
         && data.usagePolicy in ['one_time', 'multi_use']
+        && (!('timingMode' in data) || data.timingMode in ['on_first_use', 'fixed_window'])
+        && (!('durationMs' in data) || (data.durationMs is int && data.durationMs >= 60000 && data.durationMs <= 315360000000))
         && data.maxUsers is int && data.maxUsers >= 1 && data.maxUsers <= 1000
         && data.maxUsesPerDevice is int && data.maxUsesPerDevice >= 0 && data.maxUsesPerDevice <= 1000
         && data.boundDevicesCount is int && data.boundDevicesCount >= 0 && data.boundDevicesCount <= data.maxUsers
@@ -243,7 +249,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'bindingId', 'keyId', 'appId', 'ownerUid',
           'deviceId', 'deviceLabel', 'sourceOrigin', 'usageCount',
-          'maxUsesPerDevice', 'firstUnlockedAtMs', 'lastUnlockedAtMs', 'updatedAt'
+          'maxUsesPerDevice', 'firstUnlockedAtMs', 'lastUnlockedAtMs',
+          'expiresAtMs', 'updatedAt'
         ])
         && isValidBindingId(data.bindingId)
         && isValidId(data.keyId)
@@ -258,6 +265,7 @@ service cloud.firestore {
         && (data.maxUsesPerDevice == 0 ? data.usageCount <= 1000000 : data.usageCount <= data.maxUsesPerDevice)
         && data.firstUnlockedAtMs is int && data.firstUnlockedAtMs > 0
         && data.lastUnlockedAtMs is int && data.lastUnlockedAtMs >= data.firstUnlockedAtMs
+        && (!('expiresAtMs' in data) || (data.expiresAtMs is int && data.expiresAtMs > data.firstUnlockedAtMs))
         && data.updatedAt is timestamp;
     }
 
@@ -435,6 +443,7 @@ service cloud.firestore {
         && getAfter(bindPath).data.usageCount == 1;
       let isRepeatBind = exists(bindPath)
         && incoming().boundDevicesCount == existing().boundDevicesCount
+        && (!('expiresAtMs' in get(bindPath).data) || request.time.toMillis() < get(bindPath).data.expiresAtMs)
         && (existing().maxUsesPerDevice == 0 || get(bindPath).data.usageCount < existing().maxUsesPerDevice)
         && getAfter(bindPath).data.usageCount == get(bindPath).data.usageCount + 1;
       return (isNewBind || isRepeatBind)
@@ -443,6 +452,25 @@ service cloud.firestore {
              && getAfter(bindPath).data.usageCount >= existing().maxUsesPerDevice)
           ? incoming().status == 'exhausted'
           : incoming().status == 'active');
+    }
+
+    function isValidDeviceTimingOnCreate(keyId, devData) {
+      let keyDoc = get(/databases/$(database)/documents/key_status/$(keyId)).data;
+      let expectedDuration = 'durationMs' in keyDoc ? keyDoc.durationMs : (keyDoc.expiresAtMs - keyDoc.activatesAtMs);
+      let isOnFirstUse = 'timingMode' in keyDoc && keyDoc.timingMode == 'on_first_use';
+      return !isOnFirstUse
+        ? (!('expiresAtMs' in devData) || devData.expiresAtMs == keyDoc.expiresAtMs)
+        : ('expiresAtMs' in devData
+           && devData.firstUnlockedAtMs >= request.time.toMillis() - 300000
+           && devData.firstUnlockedAtMs <= request.time.toMillis() + 300000
+           && devData.expiresAtMs == devData.firstUnlockedAtMs + expectedDuration);
+    }
+
+    function isValidUnlockExpiry(unlockData) {
+      let keyDoc = get(/databases/$(database)/documents/key_status/$(unlockData.keyId)).data;
+      let devAfter = getAfter(/databases/$(database)/documents/key_devices/$(unlockData.keyId + '__' + unlockData.deviceId)).data;
+      let isOnFirstUse = 'timingMode' in keyDoc && keyDoc.timingMode == 'on_first_use';
+      return !isOnFirstUse || ('expiresAtMs' in devAfter && unlockData.expiresAtMs == devAfter.expiresAtMs);
     }
 
     // Connection check document (read-only ping)
@@ -458,7 +486,7 @@ service cloud.firestore {
     }
 
     match /applications/{appId} {
-      allow get: if isValidId(appId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(appId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(appId) && isSignedIn() && isValidApplication(incoming()) && incoming().appId == appId;
       allow update: if isValidId(appId)
@@ -477,7 +505,7 @@ service cloud.firestore {
     }
 
     match /encrypted_packages/{packageId} {
-      allow get: if isValidId(packageId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(packageId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(packageId)
         && isSignedIn()
@@ -499,7 +527,7 @@ service cloud.firestore {
 
     // Owner-only chunked encrypted Layer-5 payload storage
     match /encrypted_package_chunks/{chunkId} {
-      allow get: if isValidChunkId(chunkId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidChunkId(chunkId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidChunkId(chunkId)
         && isSignedIn()
@@ -518,7 +546,7 @@ service cloud.firestore {
 
     // Owner-only scrypt+AES-256-GCM passcode-wrapped Master Authority Key backup
     match /vault_master_wraps/{wrapId} {
-      allow get: if isValidId(wrapId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(wrapId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(wrapId)
         && isSignedIn()
@@ -535,7 +563,7 @@ service cloud.firestore {
     }
 
     match /application_keys/{keyId} {
-      allow get: if isValidId(keyId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(keyId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(keyId)
         && isSignedIn()
@@ -551,8 +579,8 @@ service cloud.firestore {
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'usageCount', 'boundDevicesCount', 'label',
-          'verifierHash', 'lookupId', 'deviceRestriction', 'revokedAt',
+          'status', 'usageCount', 'boundDevicesCount', 'maxSessions', 'maxUsers', 'maxUsesPerDevice',
+          'timingMode', 'durationMs', 'label', 'verifierHash', 'lookupId', 'deviceRestriction', 'revokedAt',
           'cloudSynced', 'offlineEnvelopeJson', 'boundDevicesJson', 'usageHistoryJson'
         ]);
       allow delete: if isValidId(keyId) && (isOwner(existing().ownerUid) || isAdmin());
@@ -577,21 +605,26 @@ service cloud.firestore {
         && incoming().expiresAtMs == existing().expiresAtMs
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Verified Admin/Owner can revoke, adjust status/usage, or backfill device-binding fields
+          // Tier 1: Verified Admin/Owner can revoke, adjust status/usage, or backfill device-binding & timing fields
           ((isOwner(existing().ownerUid) || isAdmin())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'usageCount', 'maxSessions', 'maxUsers', 'maxUsesPerDevice',
-              'boundDevicesCount', 'lastDeviceId', 'updatedAt'
+              'boundDevicesCount', 'lastDeviceId', 'timingMode', 'durationMs', 'updatedAt'
             ]))
           ||
-          // Tier 2: Standalone launcher atomic device-binding / repeat-login usage claim within valid IST window
+          // Tier 2: Standalone launcher atomic device-binding / repeat-login usage claim within valid IST window or per-device countdown
           (incoming().usagePolicy == existing().usagePolicy
+            && (!('timingMode' in existing()) || ('timingMode' in incoming() && incoming().timingMode == existing().timingMode))
+            && (!('timingMode' in incoming()) || 'timingMode' in existing())
+            && (!('durationMs' in existing()) || ('durationMs' in incoming() && incoming().durationMs == existing().durationMs))
+            && (!('durationMs' in incoming()) || 'durationMs' in existing())
             && incoming().maxSessions == existing().maxSessions
             && incoming().maxUsers == existing().maxUsers
             && incoming().maxUsesPerDevice == existing().maxUsesPerDevice
             && (existing().status == 'active'
                 || (existing().status == 'scheduled' && request.time.toMillis() >= existing().activatesAtMs))
-            && request.time.toMillis() < existing().expiresAtMs
+            && (('timingMode' in existing() && existing().timingMode == 'on_first_use')
+                || request.time.toMillis() < existing().expiresAtMs)
             && 'lastDeviceId' in incoming()
             && !exists(/databases/$(database)/documents/revoked_devices/$(existing().appId + '__' + incoming().lastDeviceId))
             && existing().usageCount < existing().maxSessions
@@ -621,6 +654,7 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.ownerUid == incoming().ownerUid
             && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.maxUsesPerDevice == incoming().maxUsesPerDevice
             && !exists(/databases/$(database)/documents/revoked_devices/$(incoming().appId + '__' + incoming().deviceId))
+            && isValidDeviceTimingOnCreate(incoming().keyId, incoming())
             && getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.boundDevicesCount
                == get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.boundDevicesCount + 1
             && getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount
@@ -641,7 +675,7 @@ service cloud.firestore {
         && (
           ((isOwner(existing().ownerUid) || isAdmin())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'usageCount', 'deviceLabel', 'sourceOrigin', 'lastUnlockedAtMs', 'updatedAt'
+              'usageCount', 'deviceLabel', 'sourceOrigin', 'lastUnlockedAtMs', 'expiresAtMs', 'updatedAt'
             ]))
           ||
           (incoming().usageCount == existing().usageCount + 1
@@ -649,6 +683,7 @@ service cloud.firestore {
               'usageCount', 'deviceLabel', 'sourceOrigin', 'lastUnlockedAtMs', 'updatedAt'
             ])
             && !exists(/databases/$(database)/documents/revoked_devices/$(existing().appId + '__' + existing().deviceId))
+            && (!('expiresAtMs' in existing()) || request.time.toMillis() < existing().expiresAtMs)
             && (existing().maxUsesPerDevice == 0 || existing().usageCount < existing().maxUsesPerDevice)
             && getAfter(/databases/$(database)/documents/key_status/$(existing().keyId)).data.usageCount
                == get(/databases/$(database)/documents/key_status/$(existing().keyId)).data.usageCount + 1
@@ -701,6 +736,7 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.appId == incoming().appId
             && get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.ownerUid == incoming().ownerUid
             && !exists(/databases/$(database)/documents/revoked_devices/$(incoming().appId + '__' + incoming().deviceId))
+            && isValidUnlockExpiry(incoming())
             && getAfter(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount
                == get(/databases/$(database)/documents/key_status/$(incoming().keyId)).data.usageCount + 1
             && incoming().usageNumber
@@ -743,7 +779,7 @@ service cloud.firestore {
     }
 
     match /authorized_sessions/{sessionId} {
-      allow get: if isValidId(sessionId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(sessionId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(sessionId)
         && isSignedIn()
@@ -760,7 +796,7 @@ service cloud.firestore {
     }
 
     match /access_grants/{grantId} {
-      allow get: if isValidId(grantId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(grantId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(grantId)
         && isSignedIn()
@@ -778,7 +814,7 @@ service cloud.firestore {
     }
 
     match /master_key_metadata/{masterKeyId} {
-      allow get: if isValidId(masterKeyId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(masterKeyId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(masterKeyId)
         && isSignedIn()
@@ -793,7 +829,7 @@ service cloud.firestore {
     }
 
     match /security_audit_logs/{logId} {
-      allow get: if isValidId(logId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(logId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(logId)
         && isSignedIn()
@@ -803,7 +839,7 @@ service cloud.firestore {
     }
 
     match /encryption_operations/{opId} {
-      allow get: if isValidId(opId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(opId) && isSignedIn() && (resource == null || isOwner(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(opId)
         && isSignedIn()

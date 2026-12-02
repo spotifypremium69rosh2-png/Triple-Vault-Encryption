@@ -4,9 +4,8 @@ dotenv.config();
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import {
-  AuthenticatedRequest,
+  type AuthenticatedRequest,
   createRateLimiter,
   getSessionWrapSecret,
   issueAdminToken,
@@ -601,6 +600,7 @@ app.use('/api', (_req, res) => {
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
